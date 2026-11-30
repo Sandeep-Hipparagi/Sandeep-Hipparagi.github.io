@@ -16,6 +16,6 @@
   "author": "Sandeep Hipparagi",
   "license": "MIT",
   "dependencies": {
-    "astro": "^6.1.2"
+    "astro": "^7.4.13"
   }
 }
