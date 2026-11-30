@@ -1,0 +1,218 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import { MONOGRAPHS, type MonographMeta } from '../data/monographs';
+
+interface Props {
+  monograph: MonographMeta;
+}
+
+const { monograph } = Astro.props;
+const idx = MONOGRAPHS.findIndex((m) => m.slug === monograph.slug);
+const prev = idx > 0 ? MONOGRAPHS[idx - 1] : null;
+const next = idx >= 0 && idx < MONOGRAPHS.length - 1 ? MONOGRAPHS[idx + 1] : null;
+const canonicalUrl = `https://sandeep-hipparagi.github.io/monographs/${monograph.slug}/`;
+const citationText = `Hipparagi, Sandeep. (${monograph.published}). "Monograph ${monograph.num}: ${monograph.title}." BluePatterns AI Field Engineering Monographs. ${canonicalUrl}`;
+---
+
+<BaseLayout
+  title={`Monograph ${monograph.num}: ${monograph.title} — Sandeep Hipparagi`}
+  description={monograph.abstract}
+  canonicalPath={`/monographs/${monograph.slug}/`}
+  showProgress={true}
+>
+  <div class="monograph-shell">
+    <aside class="toc-sidebar no-print" aria-label="Table of Contents">
+      <div class="toc-label">Monograph {monograph.num} · Contents</div>
+      <ul class="toc-list">
+        {monograph.toc.map((item) => (
+          <li>
+            <a href={`#${item.id}`} data-toc-link={item.id}>
+              {item.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+
+      <div class="toc-actions">
+        <button
+          type="button"
+          class="action-btn"
+          data-copy-text={citationText}
+          data-default-label="Copy Citation"
+        >
+          Copy Citation
+        </button>
+        <button
+          type="button"
+          class="action-btn"
+          data-copy-text={canonicalUrl}
+          data-default-label="Copy Share Link"
+        >
+          Copy Share Link
+        </button>
+      </div>
+    </aside>
+
+    <article class="monograph-article">
+      <header class="article-header">
+        <div class="breadcrumb">
+          <a href="/">Monographs</a>
+          <span>/</span>
+          <span>Monograph {monograph.num}</span>
+        </div>
+
+        <h1>{monograph.title}</h1>
+        <p class="article-subtitle">{monograph.subtitle}</p>
+
+        <div class="article-meta">
+          <span>Sandeep Hipparagi · BluePatterns AI</span>
+          <span>·</span>
+          <span>{monograph.published}</span>
+          <span>·</span>
+          <span>{monograph.readTime}</span>
+        </div>
+
+        <div class="tag-list" style="margin-top: 1rem; margin-bottom: 0;">
+          {monograph.tags.map((tag) => (
+            <span class="tag">{tag}</span>
+          ))}
+        </div>
+
+        <div class="article-toolbar-mobile no-print">
+          <button
+            type="button"
+            class="action-btn"
+            data-copy-text={citationText}
+            data-default-label="Copy Citation"
+          >
+            Copy Citation
+          </button>
+          <button
+            type="button"
+            class="action-btn"
+            data-copy-text={canonicalUrl}
+            data-default-label="Copy Share Link"
+          >
+            Copy Share Link
+          </button>
+        </div>
+      </header>
+
+      <div class="prose">
+        <slot />
+      </div>
+
+      <section class="source-box no-print" aria-label="Source Artifacts">
+        <h3>Verified Source Artifacts & Implementations</h3>
+        <div class="source-links">
+          {monograph.artifacts.map((art) => (
+            <a
+              href={art.url}
+              class="source-pill"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>{art.label}</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+          ))}
+        </div>
+      </section>
+
+      <nav class="pager no-print" aria-label="Monograph Navigation">
+        {prev ? (
+          <a href={`/monographs/${prev.slug}/`} class="pager-link">
+            <span class="pager-dir">← Previous Monograph ({prev.num})</span>
+            <span class="pager-title">{prev.shortTitle}</span>
+          </a>
+        ) : (
+          <a href="/" class="pager-link">
+            <span class="pager-dir">← Index</span>
+            <span class="pager-title">All Technical Monographs</span>
+          </a>
+        )}
+
+        {next ? (
+          <a href={`/monographs/${next.slug}/`} class="pager-link pager-next">
+            <span class="pager-dir">Next Monograph ({next.num}) →</span>
+            <span class="pager-title">{next.shortTitle}</span>
+          </a>
+        ) : (
+          <a href="/resume/" class="pager-link pager-next">
+            <span class="pager-dir">Engineering Profile →</span>
+            <span class="pager-title">Technical Resume & Proof Matrix</span>
+          </a>
+        )}
+      </nav>
+    </article>
+  </div>
+
+  <script is:inline>
+    (function () {
+      const fill = document.getElementById('reading-progress-fill');
+      let ticking = false;
+
+      function updateProgress() {
+        if (!fill) return;
+        const doc = document.documentElement;
+        const max = doc.scrollHeight - window.innerHeight;
+        const pct = max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
+        fill.style.width = pct.toFixed(2) + '%';
+        ticking = false;
+      }
+
+      window.addEventListener(
+        'scroll',
+        () => {
+          if (!ticking) {
+            window.requestAnimationFrame(updateProgress);
+            ticking = true;
+          }
+        },
+        { passive: true }
+      );
+      updateProgress();
+
+      const tocLinks = Array.from(document.querySelectorAll('[data-toc-link]'));
+      const headings = tocLinks
+        .map((link) => {
+          const id = link.getAttribute('data-toc-link');
+          return id ? document.getElementById(id) : null;
+        })
+        .filter(Boolean);
+
+      if ('IntersectionObserver' in window && headings.length > 0) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                const id = entry.target.id;
+                tocLinks.forEach((l) => {
+                  l.classList.toggle('active', l.getAttribute('data-toc-link') === id);
+                });
+              }
+            }
+          },
+          { rootMargin: '-18% 0px -68% 0px', threshold: 0 }
+        );
+        headings.forEach((h) => observer.observe(h));
+      }
+
+      document.querySelectorAll('[data-copy-text]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const text = btn.getAttribute('data-copy-text') || '';
+          const defaultLabel = btn.getAttribute('data-default-label') || 'Copy';
+          try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = 'Copied ✓';
+            btn.classList.add('copied');
+            setTimeout(() => {
+              btn.textContent = defaultLabel;
+              btn.classList.remove('copied');
+            }, 1800);
+          } catch (_) {}
+        });
+      });
+    })();
+  </script>
+</BaseLayout>

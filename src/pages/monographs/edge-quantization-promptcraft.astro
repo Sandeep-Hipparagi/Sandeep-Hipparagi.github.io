@@ -1,0 +1,218 @@
+---
+import { Code } from 'astro:components';
+import MonographLayout from '../../layouts/MonographLayout.astro';
+import { MONOGRAPHS } from '../../data/monographs';
+
+const monograph = MONOGRAPHS[5];
+
+const unslothLoraPy = `from unsloth import FastLanguageModel
+from trl import SFTTrainer
+from transformers import TrainingArguments
+
+# Load 4-bit base model cleanly for single-GPU QLoRA fine-tuning
+model, tokenizer = FastLanguageModel.from_pretrained(
+    model_name="unsloth/Qwen3-4B-bnb-4bit",
+    max_seq_length=2048,
+    dtype=None,
+    load_in_4bit=True,
+)
+
+model = FastLanguageModel.get_peft_model(
+    model,
+    r=16,
+    target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
+                    "gate_proj", "up_proj", "down_proj"],
+    lora_alpha=16,
+    lora_dropout=0,
+    bias="none",
+    use_gradient_checkpointing="unsloth",
+)
+
+# Dataset pairs suppress <think> blocks and enforce 3-section OWASP prompt format:
+# 1. Executive Summary -> 2. Implementation Artifact -> 3. Edge Case Matrix
+trainer = SFTTrainer(
+    model=model,
+    tokenizer=tokenizer,
+    train_dataset=promptcraft_2050_dataset,
+    dataset_text_field="text",
+    max_seq_length=2048,
+    args=TrainingArguments(
+        per_device_train_batch_size=4,
+        gradient_accumulation_steps=4,
+        max_steps=300,
+        learning_rate=2e-4,
+        fp16=True,
+        optim="adamw_8bit",
+        output_dir="outputs/promptcraft-qwen3-4b",
+    ),
+)
+trainer.train()
+
+# Export directly to GGUF quantization tiers for air-gapped llama.cpp
+model.save_pretrained_gguf("gguf_out", tokenizer, quantization_method="q4_k_m")
+model.save_pretrained_gguf("gguf_out", tokenizer, quantization_method="q5_k_m")
+model.save_pretrained_gguf("gguf_out", tokenizer, quantization_method="q8_0")`;
+
+const llamaCppCmd = `# Air-gapped CPU inference via llama.cpp (zero external network egress)
+./llama-cli -m Qwen3_4B_PromptCraft_GGUF_Q4_K_M.gguf \\
+  --threads 8 --ctx-size 4096 --temp 0.15 \\
+  -p "<|im_start|>user
+Generate an OWASP-hardened system prompt for a FastAPI SQL validation microservice
+<|im_end|>
+<|im_start|>assistant
+"`;
+---
+
+<MonographLayout monograph={monograph}>
+  <h2 id="abstract">1. Abstract &amp; Problem Statement</h2>
+  <p>
+    Regulated healthcare, defense, and sovereign civic environments frequently operate in <strong>air-gapped or strictly egress-blocked VPCs</strong> where calling external frontier APIs is legally or physically impossible. Moving workloads onto 4B–8B open-weight models introduces two immediate engineering failures:
+  </p>
+  <ul>
+    <li><strong>Reasoning-Token Leaks &amp; Latency Bloat:</strong> Reasoning-tuned models such as Qwen3 emit verbose internal chain-of-thought (<code>&lt;think&gt;...&lt;/think&gt;</code>) tokens before producing an answer. On CPU-only edge nodes running at 12–22 tokens/sec, emitting 600 hidden reasoning tokens before a structured JSON or system-prompt artifact adds 25–50 seconds of dead latency—and risks leaking unguarded scratchpad reasoning to downstream parsers.</li>
+    <li><strong>Naive Quantization Degradation:</strong> Dropping weights uniformly to low bit-widths destroys instruction-following precision, breaking strict JSON schemas and OWASP constraint formatting.</li>
+  </ul>
+  <p>
+    This monograph documents our fine-tuning and GGUF quantization workflow across <strong>Qwen3-4B-PromptCraft</strong> (zero-reasoning, OWASP-hardened system prompt synthesis) and <strong>llama3-8b-Wisdom-gguf</strong> (Unsloth QLoRA fine-tuned on <code>unsloth/llama-3-8b-bnb-4bit</code> and quantized for CPU-viable <code>llama.cpp</code> runtimes).
+  </p>
+
+  <h2 id="architecture">2. Fine-Tuning &amp; Quantization Pipeline</h2>
+  <p>
+    To convert raw base models into deterministic edge artifacts without multi-GPU clusters, the pipeline executes four reproducible phases:
+  </p>
+  <ol>
+    <li><strong>High-Entropy Corpus Curation &amp; ChatML Alignment:</strong> For <code>Qwen3-4B-PromptCraft</code>, we curated <strong>2,050+ high-entropy instruction pairs</strong> stripped of conversational filler and <code>&lt;think&gt;</code> blocks. Training sequences wrap inputs in strict ChatML delimiters (<code>&lt;|im_start|&gt;user</code> ... <code>&lt;|im_end|&gt;</code>) and enforce a deterministic three-part completion contract: <em>Executive Summary</em> (architectural intent), <em>Implementation Artifact</em> (OWASP-hardened system prompt with explicit input/output invariants), and <em>Edge Case Matrix</em> (failure modes and mitigations).</li>
+    <li><strong>4-Bit QLoRA Adapter Training via Unsloth:</strong> Rank-16 LoRA adapters target all seven linear projections (<code>q/k/v/o_proj</code>, <code>gate/up/down_proj</code>) with Unsloth gradient checkpointing and <code>adamw_8bit</code> optimization. On <code>llama3-8b-Wisdom</code> (fine-tuned from <code>unsloth/llama-3-8b-bnb-4bit</code> for 251 steps), this converges cleanly inside a single 16GB VRAM GPU while preserving base-model fluency.</li>
+    <li><strong>K-Quant GGUF Export &amp; Importance Calibration:</strong> Merged 16-bit adapter weights are exported into <code>GGUF</code> across three K-quantization tiers—<code>Q4_K_M</code>, <code>Q5_K_M</code>, and <code>Q8_0</code>. Unlike naive uniform 4-bit RTN quantization, K-quants allocate 6-bit super-blocks to sensitive attention <code>v_proj</code> and FFN <code>down_proj</code> tensors, preventing structural syntax collapse in JSON and Markdown constraint tables.</li>
+    <li><strong>Air-Gapped CPU Serving (<code>llama.cpp</code> / <code>llama-cpp-python</code>):</strong> Quantized GGUF binaries execute locally with memory-mapped (<code>mmap</code>) weight loading, 8-thread AVX2/NEON vectorization, low sampling temperature (<code>temp=0.15</code>), and zero outbound network sockets—integrating directly behind <code>aware-ai</code>'s local inference plane.</li>
+  </ol>
+
+  <figure class="diagram-figure">
+    <svg viewBox="0 0 920 300" role="img" aria-label="Unsloth QLoRA and GGUF Edge Quantization Pipeline">
+      <defs>
+        <marker id="arr-06" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--svg-line)" />
+        </marker>
+      </defs>
+
+      <!-- Stage 1: Dataset -->
+      <rect x="20" y="54" width="185" height="120" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="34" y="76" fill="var(--muted)" font-size="9.5" font-weight="600">CORPUS CURATION</text>
+      <text x="34" y="96" fill="var(--ink)" font-size="12" font-weight="700">2,050+ Prompt Pairs</text>
+      <text x="34" y="116" fill="var(--muted)" font-size="9.5">Zero &lt;think&gt; tag targets</text>
+      <text x="34" y="132" fill="var(--muted)" font-size="9.5">OWASP constraint blocks</text>
+      <text x="34" y="148" fill="var(--muted)" font-size="9.5">Edge Case Matrix schema</text>
+
+      <!-- Stage 2: Unsloth QLoRA -->
+      <rect x="242" y="54" width="205" height="120" rx="7" fill="var(--svg-node-blue)" stroke="var(--accent-blue)" />
+      <text x="256" y="76" fill="var(--accent-blue)" font-size="9.5" font-weight="600">UNSLOTH QLORA</text>
+      <text x="256" y="96" fill="var(--ink)" font-size="12" font-weight="700">4-Bit Adapter Train</text>
+      <text x="256" y="116" fill="var(--muted)" font-size="9.5">r=16, alpha=16, 7 projections</text>
+      <text x="256" y="132" fill="var(--muted)" font-size="9.5">Qwen3-4B / Llama-3 8B base</text>
+      <text x="256" y="148" fill="var(--muted)" font-size="9.5">adamw_8bit · 16GB VRAM</text>
+
+      <!-- Stage 3: GGUF Quantization -->
+      <rect x="484" y="54" width="195" height="120" rx="7" fill="var(--svg-node-accent)" stroke="var(--accent)" />
+      <text x="498" y="76" fill="var(--accent)" font-size="9.5" font-weight="600">K-QUANT CONVERSION</text>
+      <text x="498" y="96" fill="var(--ink)" font-size="12" font-weight="700">GGUF Artifacts</text>
+      <text x="498" y="116" fill="var(--muted)" font-size="9.5">Q4_K_M (4.8 bpw · Edge CPU)</text>
+      <text x="498" y="132" fill="var(--muted)" font-size="9.5">Q5_K_M (5.7 bpw · Balanced)</text>
+      <text x="498" y="148" fill="var(--muted)" font-size="9.5">Q8_0 (8.5 bpw · Reference)</text>
+
+      <!-- Stage 4: Air-Gapped Runtime -->
+      <rect x="716" y="54" width="184" height="120" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="730" y="76" fill="var(--accent)" font-size="9.5" font-weight="600">AIR-GAPPED VPC</text>
+      <text x="730" y="96" fill="var(--ink)" font-size="12" font-weight="700">llama.cpp Runtime</text>
+      <text x="730" y="116" fill="var(--muted)" font-size="9.5">Zero outbound network</text>
+      <text x="730" y="132" fill="var(--muted)" font-size="9.5">Deterministic temp=0.15</text>
+      <text x="730" y="148" fill="var(--muted)" font-size="9.5">SHA-256 verified weights</text>
+
+      <!-- Footer bar -->
+      <rect x="20" y="206" width="880" height="72" rx="7" fill="var(--svg-node)" stroke="var(--border)" />
+      <text x="36" y="229" fill="var(--ink)" font-size="11" font-weight="700">Published Hugging Face &amp; GitHub Distribution</text>
+      <text x="36" y="249" fill="var(--muted)" font-size="10">• Sandeep4235/Qwen3-4B-PromptCraft-GGUF (Apache-2.0) — Zero-reasoning structured prompt generation</text>
+      <text x="36" y="265" fill="var(--muted)" font-size="10">• Sandeep4235/llama3-8b-Wisdom-gguf &amp; Sandeep4235/llama3-2-lora-wisdom — Unsloth QLoRA + GGUF CPU builds</text>
+
+      <!-- Arrows -->
+      <line x1="205" y1="114" x2="240" y2="114" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-06)" />
+      <line x1="447" y1="114" x2="482" y2="114" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-06)" />
+      <line x1="679" y1="114" x2="714" y2="114" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-06)" />
+    </svg>
+    <figcaption class="diagram-caption">
+      Figure 6.1 — End-to-end Unsloth QLoRA fine-tuning and GGUF K-quantization pipeline for air-gapped CPU execution.
+    </figcaption>
+  </figure>
+
+  <h2 id="failure-modes">3. Reasoning Leaks &amp; Quantization Trade-offs</h2>
+  <p>
+    Selecting the right quantization format for disconnected deployments requires balancing RAM footprint, memory-bandwidth throughput, and structural schema adherence:
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Quantization</th>
+          <th>Effective Bits / Weight</th>
+          <th>4B Model Size</th>
+          <th>8B Model Size</th>
+          <th>Field Trade-off</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>Q4_K_M</code></td>
+          <td>~4.85 bpw</td>
+          <td>~2.6 GB</td>
+          <td>~4.9 GB</td>
+          <td>Default for CPU laptops &amp; 8GB edge nodes; keeps attention projections at higher precision</td>
+        </tr>
+        <tr>
+          <td><code>Q5_K_M</code></td>
+          <td>~5.69 bpw</td>
+          <td>~3.0 GB</td>
+          <td>~5.7 GB</td>
+          <td>Sweet spot for strict JSON/OWASP prompt formatting with minimal perplexity loss</td>
+        </tr>
+        <tr>
+          <td><code>Q8_0</code></td>
+          <td>~8.50 bpw</td>
+          <td>~4.3 GB</td>
+          <td>~8.5 GB</td>
+          <td>Near-FP16 baseline accuracy; ~1.7× slower memory-bandwidth throughput on CPU</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li>
+      <strong>Reasoning-Suppression Trade-off:</strong> Removing <code>&lt;think&gt;</code> scratchpads reduces output token count by 40–65% on structured prompt engineering tasks, making <code>Qwen3-4B-PromptCraft</code> viable for synchronous IDE/CI hooks. However, suppressing chain-of-thought degrades open-ended math/logic puzzles—so we strictly scope zero-reasoning adapters to deterministic artifact synthesis while routing multi-step deduction via <code>Inference-Pareto-Router</code>.
+    </li>
+    <li>
+      <strong>Separating LoRA Weights from GGUF Bundles:</strong> Publishing lightweight PEFT adapters (<code>adapter_config.json</code> + <code>adapter_model.safetensors</code>) on GitHub alongside pre-quantized GGUF binaries on Hugging Face lets downstream teams either re-merge custom domain adapters or pull ready-to-run air-gapped GGUFs directly.
+    </li>
+    <li>
+      <strong>KV-Cache Memory Budgeting on CPU Nodes:</strong> On 8GB–16GB edge workstations, long context windows can silently exhaust RAM even when model weights fit in 2.6 GB. Pinning <code>--ctx-size 4096</code> alongside Q8_0 KV-cache quantization keeps peak RSS deterministic under concurrent OpenAI-compatible <code>llama-server</code> worker threads while avoiding Linux OOM-killer evictions.
+    </li>
+  </ul>
+
+  <h2 id="implementation">4. Unsloth LoRA &amp; llama.cpp Artifacts</h2>
+  <p>
+    Training and GGUF export script using Unsloth 4-bit QLoRA:
+  </p>
+
+  <Code code={unslothLoraPy} lang="python" />
+
+  <p>
+    Deterministic zero-egress inference invocation on CPU-only hardware via <code>llama.cpp</code>:
+  </p>
+
+  <Code code={llamaCppCmd} lang="bash" />
+
+  <h2 id="verification">5. Quantization Telemetry &amp; HF Releases</h2>
+  <p>
+    All four fine-tuned models and GGUF quantizations are publicly hosted under <a href="https://huggingface.co/Sandeep4235" target="_blank" rel="noopener noreferrer">huggingface.co/Sandeep4235</a> (including <code>Qwen3-4B-PromptCraft-GGUF</code>, <code>llama3-8b-Wisdom-gguf</code>, <code>llama3-2-lora-wisdom</code>, and <code>qwen2.5-7b-adapter</code>) with reproducible model cards, prompt templates, and SHA-256 verified GGUF weights tested locally in <code>llama-cpp-python</code> and <code>aware-ai</code>.
+  </p>
+  <p>
+    In air-gapped field validation on 16GB CPU-only workstations, <code>Qwen3-4B-PromptCraft</code> in <code>Q4_K_M</code> occupies ~2.6 GB resident RAM (leaving ample headroom for 4,096-token KV cache and concurrent local embeddings) and eliminates 100% of unrequested <code>&lt;think&gt;</code> token emissions, cutting end-to-end system-prompt generation latency from 35+ seconds to under 4 seconds per artifact. Paired with <code>llama3-8b-Wisdom-gguf</code> (1,000+ historical community pulls across mirror/GGUF artifacts), this workflow proves that compact, sovereign edge models can reliably replace cloud APIs for constrained vertical tasks.
+  </p>
+</MonographLayout>

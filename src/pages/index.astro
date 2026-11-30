@@ -1,0 +1,288 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { MONOGRAPHS } from '../data/monographs';
+---
+
+<BaseLayout
+  title="Sandeep Hipparagi — Technical Monographs & Field Engineering"
+  description="Deterministic Agent Harnesses & Vertical AI Systems. Technical Monographs, Production Post-Mortems, and Systems Architecture by Sandeep Hipparagi."
+  canonicalPath="/"
+>
+  <section class="hero">
+    <div class="container">
+      <div class="eyebrow">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        <span>Field Engineering Publication · BluePatterns AI</span>
+      </div>
+
+      <h1>Deterministic Agent Harnesses &amp; Vertical AI Systems</h1>
+
+      <p class="hero-subtitle">
+        Field Engineering Monographs, Production Failure Post-Mortems, and Systems Architecture by
+        <strong>Sandeep Hipparagi</strong> (Co-Founder &amp; Lead Forward Deployed AI Engineer, BluePatterns AI).
+      </p>
+
+      <div class="meta-strip" role="region" aria-label="Engineer Metadata">
+        <span>Bengaluru, India (US Remote / IST–PST Overlap)</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span>4+ Years Distributed Systems &amp; Applied AI</span>
+        <span class="meta-sep" aria-hidden="true">·</span>
+        <span>Open-Source Maintainer (npm, PyPI, Hugging Face)</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="monographs">
+    <div class="container">
+      <div class="section-header">
+        <h2 class="section-title">Featured Monograph Index</h2>
+        <span class="section-kicker">06 Field Publications · Production Architectures &amp; Post-Mortems</span>
+      </div>
+
+      <div class="monograph-grid">
+        {MONOGRAPHS.map((m) => (
+          <article class="monograph-card">
+            <div>
+              <div class="card-top">
+                <span class="card-num">MONOGRAPH {m.num}</span>
+                <span class="card-readtime">{m.readTime}</span>
+              </div>
+
+              <h3 class="card-title">
+                <a href={`/monographs/${m.slug}/`}>{m.title}</a>
+              </h3>
+
+              <p class="card-abstract">{m.abstract}</p>
+
+              <div class="tag-list">
+                {m.tags.map((t) => (
+                  <span class="tag">{t}</span>
+                ))}
+              </div>
+            </div>
+
+            <div class="card-footer">
+              <a href={`/monographs/${m.slug}/`} class="card-cta">
+                Read Monograph <span aria-hidden="true">→</span>
+              </a>
+              <div class="card-artifacts">
+                {m.artifacts.slice(0, 2).map((a) => (
+                  <a href={a.url} target="_blank" rel="noopener noreferrer">
+                    {a.label.split(':')[0]}
+                  </a>
+                ))}
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="field-architecture">
+    <div class="container">
+      <div class="section-header">
+        <h2 class="section-title">Field Architecture: The Deterministic Layer</h2>
+        <span class="section-kicker">Click any subsystem node to inspect production invariants</span>
+      </div>
+
+      <div class="diagram-figure" style="margin-top: 0;">
+        <svg viewBox="0 0 980 310" role="img" aria-label="End-to-End Deterministic Agent Stack Architecture">
+          <defs>
+            <marker id="arrow-main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--svg-line)" />
+            </marker>
+          </defs>
+
+          <!-- Background Plane Bands -->
+          <rect x="16" y="16" width="948" height="170" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="4 4" />
+          <text x="28" y="36" fill="var(--muted)" font-size="10.5" font-weight="600">DETERMINISTIC RUNTIME CONTROL PLANE (ZERO-NETWORK DECISION PATH)</text>
+
+          <rect x="16" y="202" width="948" height="92" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="4 4" />
+          <text x="28" y="222" fill="var(--muted)" font-size="10.5" font-weight="600">VERIFICATION, STORAGE &amp; SOVEREIGN EDGE DEPLOYMENT PLANE</text>
+
+          <!-- Edges top row -->
+          <line x1="175" y1="108" x2="210" y2="108" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arrow-main)" />
+          <line x1="365" y1="108" x2="400" y2="108" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arrow-main)" />
+          <line x1="560" y1="108" x2="595" y2="108" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arrow-main)" />
+          <line x1="760" y1="108" x2="795" y2="108" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arrow-main)" />
+
+          <!-- Downward audit/eval edges -->
+          <line x1="678" y1="158" x2="678" y2="228" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="3 3" marker-end="url(#arrow-main)" />
+          <line x1="288" y1="158" x2="288" y2="228" stroke="var(--svg-line)" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#arrow-main)" />
+          <line x1="480" y1="158" x2="480" y2="228" stroke="var(--svg-line)" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#arrow-main)" />
+
+          <!-- Node 1: agent-snr -->
+          <g class="svg-node-interactive" data-arch-node="snr" tabindex="0" role="button" aria-label="Inspect agent-snr">
+            <rect x="28" y="58" width="147" height="100" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" stroke-width="1.3" />
+            <text x="40" y="80" fill="var(--accent)" font-size="10" font-weight="600">L4/L5 FIREWALL</text>
+            <text x="40" y="100" fill="var(--ink)" font-size="13" font-weight="700">agent-snr</text>
+            <text x="40" y="120" fill="var(--muted)" font-size="10">SNR scoring</text>
+            <text x="40" y="135" fill="var(--muted)" font-size="10">Loop-entropy break</text>
+            <text x="40" y="149" fill="var(--accent-blue)" font-size="9.5">Monograph 04 →</text>
+          </g>
+
+          <!-- Node 2: context-guard -->
+          <g class="svg-node-interactive" data-arch-node="context" tabindex="0" role="button" aria-label="Inspect context-guard">
+            <rect x="213" y="58" width="152" height="100" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" stroke-width="1.3" />
+            <text x="225" y="80" fill="var(--accent)" font-size="10" font-weight="600">STATE LEDGER</text>
+            <text x="225" y="100" fill="var(--ink)" font-size="13" font-weight="700">context-guard</text>
+            <text x="225" y="120" fill="var(--muted)" font-size="10">Fact preservation</text>
+            <text x="225" y="135" fill="var(--muted)" font-size="10">Bloat pruning proxy</text>
+            <text x="225" y="149" fill="var(--accent-blue)" font-size="9.5">Monograph 04 →</text>
+          </g>
+
+          <!-- Node 3: aware.ai & SwitchBoard -->
+          <g class="svg-node-interactive" data-arch-node="switchboard" tabindex="0" role="button" aria-label="Inspect aware.ai and SwitchBoard">
+            <rect x="403" y="58" width="157" height="100" rx="7" fill="var(--svg-node-blue)" stroke="var(--accent-blue)" stroke-width="1.3" />
+            <text x="415" y="80" fill="var(--accent-blue)" font-size="10" font-weight="600">ROUTING &amp; DAG</text>
+            <text x="415" y="100" fill="var(--ink)" font-size="13" font-weight="700">aware.ai / Router</text>
+            <text x="415" y="120" fill="var(--muted)" font-size="10">2D Pareto routing</text>
+            <text x="415" y="135" fill="var(--muted)" font-size="10">Redis checkpoints</text>
+            <text x="415" y="149" fill="var(--accent-blue)" font-size="9.5">Monograph 02 →</text>
+          </g>
+
+          <!-- Node 4: aegis-core -->
+          <g class="svg-node-interactive" data-arch-node="aegis" tabindex="0" role="button" aria-label="Inspect aegis-core">
+            <rect x="598" y="58" width="162" height="100" rx="7" fill="var(--svg-node-accent)" stroke="var(--accent)" stroke-width="1.5" />
+            <text x="610" y="80" fill="var(--accent)" font-size="10" font-weight="600">ZERO-TRUST ENCLAVE</text>
+            <text x="610" y="100" fill="var(--ink)" font-size="13" font-weight="700">aegis-core</text>
+            <text x="610" y="120" fill="var(--muted)" font-size="10">Fail-closed MCP gate</text>
+            <text x="610" y="135" fill="var(--muted)" font-size="10">PII vault + HITL</text>
+            <text x="610" y="149" fill="var(--accent)" font-size="9.5">Monograph 01 →</text>
+          </g>
+
+          <!-- Node 5: Vertical & Edge Execution -->
+          <g class="svg-node-interactive" data-arch-node="vertical" tabindex="0" role="button" aria-label="Inspect Vertical Systems">
+            <rect x="798" y="58" width="154" height="100" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" stroke-width="1.3" />
+            <text x="810" y="80" fill="var(--accent)" font-size="10" font-weight="600">FIELD TARGETS</text>
+            <text x="810" y="100" fill="var(--ink)" font-size="13" font-weight="700">Civic / QA / Edge</text>
+            <text x="810" y="120" fill="var(--muted)" font-size="10">NyayaRakshak · FORGE</text>
+            <text x="810" y="135" fill="var(--muted)" font-size="10">GGUF Sovereign Edge</text>
+            <text x="810" y="149" fill="var(--accent-blue)" font-size="9.5">Monographs 03,05,06</text>
+          </g>
+
+          <!-- Bottom plane boxes -->
+          <rect x="28" y="232" width="290" height="50" rx="6" fill="var(--svg-node)" stroke="var(--border)" />
+          <text x="42" y="253" fill="var(--ink)" font-size="11.5" font-weight="600">agent-benchmark-suite (CI Drift ≤ 3%)</text>
+          <text x="42" y="270" fill="var(--muted)" font-size="10">SHA-256 digested workloads · 85/85 tests</text>
+
+          <rect x="336" y="232" width="265" height="50" rx="6" fill="var(--svg-node)" stroke="var(--border)" />
+          <text x="350" y="253" fill="var(--ink)" font-size="11.5" font-weight="600">Qwen3-4B &amp; Llama3-8B GGUF</text>
+          <text x="350" y="270" fill="var(--muted)" font-size="10">Air-gapped Q4_K_M / Q8_0 llama.cpp</text>
+
+          <rect x="619" y="232" width="333" height="50" rx="6" fill="var(--svg-node)" stroke="var(--border)" />
+          <text x="633" y="253" fill="var(--ink)" font-size="11.5" font-weight="600">SHA-256 WORM Ledger &amp; D1/FalkorDB</text>
+          <text x="633" y="270" fill="var(--muted)" font-size="10">Tamper-evident audit · Tenant-isolated state</text>
+        </svg>
+
+        <div id="arch-inspector" class="callout" style="margin: 1rem 0 0; display: block;">
+          <div class="callout-title" id="arch-inspector-title">Selected Subsystem: aegis-core (Monograph 01)</div>
+          <div id="arch-inspector-body">
+            Intercepts Model Context Protocol (MCP) tool intents prior to side-effect execution. Enforces fail-closed schema validation, regex/NER PII tokenization before context exits VPCs, HITL approval thresholds, and append-only SHA-256 hash-chained WORM audit logs. Verified with 73 TS + 15 Python tests and SEC-01…09 adversarial probes.
+            <a href="/monographs/aegiscore-zero-trust-mcp/">Open Monograph 01 →</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap" style="margin-top: 2rem;">
+        <table>
+          <thead>
+            <tr>
+              <th>System / Package</th>
+              <th>Primary Invariant</th>
+              <th>Verification &amp; Distribution</th>
+              <th>Monograph</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>aegis-core</code> · <code>@aegiscore-ai/core</code></td>
+              <td>Fail-closed MCP schema validation, PII vaulting, SHA-256 WORM ledger</td>
+              <td>73 TS + 15 Py tests · SEC-01…09 suite · npm &amp; PyPI</td>
+              <td><a href="/monographs/aegiscore-zero-trust-mcp/">01 →</a></td>
+            </tr>
+            <tr>
+              <td><code>aware-ai</code> · <code>Inference-Pareto-Router</code></td>
+              <td>Redis-checkpointed DAG states, zero-network sub-ms 2D routing</td>
+              <td>48/48 tests · mypy <code>--strict</code> · 214 fuzz probes, 0 crashes</td>
+              <td><a href="/monographs/deterministic-agent-harnesses/">02 →</a></td>
+            </tr>
+            <tr>
+              <td><code>nyaya-rakshak</code> · <code>cybersaarthi</code></td>
+              <td>BNS 2023 statutory defect audit, Drizzle D1 parameterized binds, audio integrity</td>
+              <td>20/20 tests · 15↔19 contract-verified API · Cloud Run + CF Workers</td>
+              <td><a href="/monographs/vertical-ai-legal-fintech/">03 →</a></td>
+            </tr>
+            <tr>
+              <td><code>context-guard</code> · <code>agent-snr</code></td>
+              <td>State-ledger fact preservation, SNR pruning, loop-entropy circuit breakers</td>
+              <td>108/108 (snr) + 41/41 (guard) tests · 163 fuzz probes, 0 crashes</td>
+              <td><a href="/monographs/context-guard-agent-snr/">04 →</a></td>
+            </tr>
+            <tr>
+              <td><code>forge</code> · <code>Failproof-Agent</code></td>
+              <td>Planner–Generator–Healer state machine with evidence-gated selector patching</td>
+              <td>Strict domain-core boundaries · deterministic EC-00 replay gate</td>
+              <td><a href="/monographs/self-healing-qa-meta-agent/">05 →</a></td>
+            </tr>
+            <tr>
+              <td><code>Qwen3-4B-PromptCraft</code> · <code>llama3-8b-Wisdom</code></td>
+              <td>Zero-reasoning prompt synthesis; Q4_K_M / Q5_K_M / Q8_0 GGUF CPU inference</td>
+              <td>Hugging Face GGUF releases · Unsloth QLoRA · <code>llama.cpp</code> ready</td>
+              <td><a href="/monographs/edge-quantization-promptcraft/">06 →</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <script is:inline>
+    (function () {
+      const details = {
+        snr: {
+          title: 'Selected Subsystem: agent-snr (Monograph 04)',
+          html: 'L4/L5 Signal Firewall computing per-message Signal-to-Noise Ratio, stripping bloated JSON/stack-trace telemetry, and tripping loop-entropy & goal-drift circuit breakers (108/108 tests, 163 fuzz probes, 0 crashes). <a href="/monographs/context-guard-agent-snr/">Open Monograph 04 →</a>',
+        },
+        context: {
+          title: 'Selected Subsystem: context-guard (Monograph 04)',
+          html: 'Dual-layer context compression proxy maintaining an immutable structured state ledger for hard facts/IDs while pruning conversational bloat and neutralizing error poisoning (41/41 tests, PyPI: context-guards). <a href="/monographs/context-guard-agent-snr/">Open Monograph 04 →</a>',
+        },
+        switchboard: {
+          title: 'Selected Subsystem: aware.ai & Inference-Pareto-Router (Monograph 02)',
+          html: 'Decouples probabilistic reasoning from deterministic execution via Redis-backed checkpoints, idempotency keys, and YAML hot-swapping across local Ollama and frontier APIs (48/48 tests, mypy --strict, 214 fuzz probes). <a href="/monographs/deterministic-agent-harnesses/">Open Monograph 02 →</a>',
+        },
+        aegis: {
+          title: 'Selected Subsystem: aegis-core (Monograph 01)',
+          html: 'Intercepts Model Context Protocol (MCP) tool intents prior to side-effect execution. Enforces fail-closed schema validation, PII tokenization, HITL escalation, and SHA-256 WORM audit logs (73 TS + 15 Py tests, SEC-01…09). <a href="/monographs/aegiscore-zero-trust-mcp/">Open Monograph 01 →</a>',
+        },
+        vertical: {
+          title: 'Selected Subsystems: NyayaRakshak, CyberGuard 1930, FORGE & Sovereign Edge (Monographs 03, 05, 06)',
+          html: 'Production vertical systems across BNS 2023 statutory legal audit, multilingual Indic voice cyber-fraud triage, evidence-gated Playwright QA healing, and air-gapped QLoRA/GGUF models. <a href="/monographs/vertical-ai-legal-fintech/">Monograph 03 →</a> · <a href="/monographs/self-healing-qa-meta-agent/">05 →</a> · <a href="/monographs/edge-quantization-promptcraft/">06 →</a>',
+        },
+      };
+
+      const titleEl = document.getElementById('arch-inspector-title');
+      const bodyEl = document.getElementById('arch-inspector-body');
+
+      document.querySelectorAll('[data-arch-node]').forEach((node) => {
+        const activate = () => {
+          const key = node.getAttribute('data-arch-node');
+          const info = key && details[key];
+          if (info && titleEl && bodyEl) {
+            titleEl.textContent = info.title;
+            bodyEl.innerHTML = info.html;
+          }
+        };
+        node.addEventListener('click', activate);
+        node.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            activate();
+          }
+        });
+      });
+    })();
+  </script>
+</BaseLayout>

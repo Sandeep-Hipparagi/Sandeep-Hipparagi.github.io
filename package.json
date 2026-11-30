@@ -1,0 +1,21 @@
+{
+  "name": "sandeep-hipparagi.github.io",
+  "version": "1.0.0",
+  "description": "Technical Monographs & Field Engineering Portfolio — Sandeep Hipparagi",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sandeep-Hipparagi/Sandeep-Hipparagi.github.io.git"
+  },
+  "author": "Sandeep Hipparagi",
+  "license": "MIT",
+  "dependencies": {
+    "astro": "^6.1.2"
+  }
+}

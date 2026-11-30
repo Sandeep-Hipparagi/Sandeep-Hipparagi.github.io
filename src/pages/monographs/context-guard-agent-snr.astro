@@ -1,0 +1,205 @@
+---
+import { Code } from 'astro:components';
+import MonographLayout from '../../layouts/MonographLayout.astro';
+import { MONOGRAPHS } from '../../data/monographs';
+
+const monograph = MONOGRAPHS[3];
+
+const snrGuardPy = `from dataclasses import dataclass, field
+from typing import Literal
+import hashlib, math, re
+
+Verdict = Literal["PASS", "PRUNE_TOOL_BLOAT", "TRIP_LOOP_BREAKER", "COMPRESS_TO_LEDGER"]
+
+@dataclass
+class StateLedger:
+    pinned_directives: list[str] = field(default_factory=list)
+    verified_ids: dict[str, str] = field(default_factory=dict)  # e.g. order_id, sha256, utr
+    rejected_patterns: list[str] = field(default_factory=list)  # prevents error poisoning
+    active_goal_digest: str = ""
+
+def compute_message_snr(text: str) -> float:
+    """Estimate signal-to-noise ratio in [0.0, 1.0] without an LLM call."""
+    if not text.strip():
+        return 0.0
+    lines = text.splitlines()
+    # Penalize deep site-packages tracebacks & null/telemetry JSON boilerplate
+    noise_lines = sum(
+        1 for ln in lines
+        if "site-packages/" in ln or '"trace_id"' in ln or '"_links"' in ln or ln.strip().endswith(": null,")
+    )
+    unique_tokens = len(set(re.findall(r"[A-Za-z0-9_]{3,}", text.lower())))
+    total_tokens = max(1, len(re.findall(r"[A-Za-z0-9_]{3,}", text.lower())))
+    lexical_diversity = unique_tokens / total_tokens
+    noise_ratio = noise_lines / max(1, len(lines))
+    return round(max(0.0, min(1.0, lexical_diversity * (1.0 - 0.75 * noise_ratio))), 3)
+
+class SignalFirewall:
+    def __init__(self, snr_floor: float = 0.28, entropy_window: int = 4):
+        self.snr_floor = snr_floor
+        self.entropy_window = entropy_window
+        self.recent_action_hashes: list[str] = []
+
+    def evaluate_turn(self, tool_name: str, payload_text: str, ledger: StateLedger) -> Verdict:
+        action_sig = hashlib.sha256(f"{tool_name}:{payload_text[:256]}".encode()).hexdigest()[:12]
+        self.recent_action_hashes.append(action_sig)
+        window = self.recent_action_hashes[-self.entropy_window:]
+
+        # Shannon entropy over recent tool invocations: 0.0 => identical repeating loop
+        if len(window) == self.entropy_window:
+            freqs = {h: window.count(h) / len(window) for h in set(window)}
+            entropy = -sum(p * math.log2(p) for p in freqs.values())
+            if entropy < 0.55:
+                return "TRIP_LOOP_BREAKER"
+
+        snr = compute_message_snr(payload_text)
+        if snr < self.snr_floor and len(payload_text) > 2048:
+            return "PRUNE_TOOL_BLOAT"
+        return "PASS"`;
+
+const proxyLedgerJson = `{
+  "context_guard_proxy": {
+    "upstream": "openai-compatible://v1/chat/completions",
+    "health_score": 0.91,
+    "tokens_before_compression": 38420,
+    "tokens_after_compression": 6180,
+    "compression_ratio": "6.21x",
+    "state_ledger_snapshot": {
+      "pinned_directives": ["Use FastAPI; never Flask", "All SQL via parameterized bindings"],
+      "verified_ids": {
+        "deployment_sha": "9f2c81a4",
+        "ticket_id": "INC-4402",
+        "target_port": "8080"
+      },
+      "rejected_patterns": ["flask.Blueprint", "raw f-string SQL"]
+    }
+  }
+}`;
+---
+
+<MonographLayout monograph={monograph}>
+  <h2 id="abstract">1. Abstract &amp; Problem Statement</h2>
+  <p>
+    Long-horizon autonomous agents frequently succeed on turns 1 through 5 and collapse silently between turns 10 and 25. Analyzing production traces across coding assistants and enterprise workflow runners reveals four recurring failure modes:
+  </p>
+  <ol>
+    <li><strong>Noise Ballooning &amp; Quadratic Token Bloat:</strong> Tool invocations routinely return 15KB–40KB of nested JSON headers (<code>trace_id</code>, <code>_links</code>, null fields) and 40-line <code>site-packages</code> stack traces. Carrying raw tool payloads across turns inflates context cost quadratically (<code>O(N²)</code>) and dilutes attention over critical instructions.</li>
+    <li><strong>Context Poisoning &amp; Error Propagation:</strong> When an agent writes buggy code and a user corrects it (<em>"Use FastAPI, not Flask"</em>), the earlier rejected Flask snippet remains in raw message history and biases future generations back toward the error.</li>
+    <li><strong>Directive Clash:</strong> As the context window fills, pinned system constraints are pushed out of high-attention regions and silently violated.</li>
+    <li><strong>Infinite Tool-Calling Loops:</strong> When a search or test command fails, agents enter low-entropy retry loops—slightly rephrasing the same query or bouncing work between planner and critic nodes without advancing state.</li>
+  </ol>
+  <p>
+    <strong>context-guard</strong> (PyPI: <code>context-guards</code>) and <strong>agent-snr</strong> address these failure modes at the transport and middleware layers via <strong>structured state-ledger compression</strong> and <strong>L4/L5 signal-to-noise loop telemetry</strong>.
+  </p>
+
+  <h2 id="architecture">2. Dual-Layer Firewall &amp; Ledger Architecture</h2>
+  <p>
+    Sitting transparently as an OpenAI-compatible proxy, MCP server, or Python SDK middleware between an agent harness (LangGraph, CrewAI, LiteLLM) and upstream LLM providers, the combined stack runs two deterministic stages on every turn:
+  </p>
+  <ul>
+    <li>
+      <strong>L4/L5 Signal Firewall (<code>agent-snr</code>):</strong> Computes structural Signal-to-Noise Ratio (SNR) on every inbound tool response and message. Boilerplate JSON metadata and repetitive traceback frames are stripped prior to token accumulation; meanwhile, a sliding-window Shannon entropy monitor over hashed tool signatures detects repetitive retry loops and goal drift, tripping a deterministic circuit breaker or triggering skip-level DAG routing.
+    </li>
+    <li>
+      <strong>State-Ledger Compression (<code>context-guard</code>):</strong> Instead of lossy LLM summarization—which notoriously drops exact UUIDs, commit SHAs, file paths, or port numbers—<code>context-guard</code> extracts hard facts into an immutable <strong>State Ledger</strong> (<code>pinned_directives</code>, <code>verified_ids</code>, <code>rejected_patterns</code>) and prunes superseded conversational turns.
+    </li>
+  </ul>
+
+  <figure class="diagram-figure">
+    <svg viewBox="0 0 920 315" role="img" aria-label="context-guard and agent-snr Dual-Layer Architecture">
+      <defs>
+        <marker id="arr-04" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--svg-line)" />
+        </marker>
+      </defs>
+
+      <!-- Harness -->
+      <rect x="20" y="75" width="155" height="130" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="32" y="98" fill="var(--muted)" font-size="9.5" font-weight="600">AGENT HARNESS</text>
+      <text x="32" y="119" fill="var(--ink)" font-size="12" font-weight="700">Raw Turn Stream</text>
+      <text x="32" y="140" fill="var(--muted)" font-size="9.5">40KB JSON payloads</text>
+      <text x="32" y="156" fill="var(--muted)" font-size="9.5">Stack traces + retries</text>
+      <text x="32" y="172" fill="var(--muted)" font-size="9.5">User corrections</text>
+
+      <!-- Layer 1: agent-snr -->
+      <rect x="215" y="40" width="215" height="200" rx="7" fill="var(--svg-node-accent)" stroke="var(--accent)" />
+      <text x="228" y="62" fill="var(--accent)" font-size="9.5" font-weight="700">LAYER 1 · agent-snr</text>
+      <text x="228" y="83" fill="var(--ink)" font-size="12.5" font-weight="700">Signal Firewall</text>
+      <rect x="228" y="98" width="188" height="38" rx="5" fill="var(--svg-bg)" stroke="var(--border)" />
+      <text x="238" y="115" fill="var(--ink)" font-size="10" font-weight="600">SNR Scorer &amp; Pruner</text>
+      <text x="238" y="129" fill="var(--muted)" font-size="9">Strip _links, tracebacks</text>
+      <rect x="228" y="145" width="188" height="38" rx="5" fill="var(--svg-bg)" stroke="var(--border)" />
+      <text x="238" y="162" fill="var(--ink)" font-size="10" font-weight="600">Loop-Entropy Breaker</text>
+      <text x="238" y="176" fill="var(--muted)" font-size="9">H(actions) &lt; 0.55 → Halt</text>
+      <rect x="228" y="192" width="188" height="34" rx="5" fill="var(--svg-bg)" stroke="var(--border)" />
+      <text x="238" y="213" fill="var(--accent)" font-size="9.5" font-weight="600">Skip-Level DAG Routing</text>
+
+      <!-- Layer 2: context-guard -->
+      <rect x="470" y="40" width="225" height="200" rx="7" fill="var(--svg-node-blue)" stroke="var(--accent-blue)" />
+      <text x="484" y="62" fill="var(--accent-blue)" font-size="9.5" font-weight="700">LAYER 2 · context-guard</text>
+      <text x="484" y="83" fill="var(--ink)" font-size="12.5" font-weight="700">State-Ledger Proxy</text>
+      <rect x="484" y="98" width="196" height="44" rx="5" fill="var(--svg-bg)" stroke="var(--border)" />
+      <text x="494" y="115" fill="var(--ink)" font-size="10" font-weight="600">Immutable Fact Ledger</text>
+      <text x="494" y="131" fill="var(--muted)" font-size="9">Pin IDs, SHAs, Directives</text>
+      <rect x="484" y="151" width="196" height="44" rx="5" fill="var(--svg-bg)" stroke="var(--border)" />
+      <text x="494" y="168" fill="var(--ink)" font-size="10" font-weight="600">Poisoning Quarantine</text>
+      <text x="494" y="184" fill="var(--muted)" font-size="9">Drop rejected error turns</text>
+      <text x="484" y="218" fill="var(--accent-blue)" font-size="9.5" font-weight="600">Token Budget: 38.4k → 6.2k</text>
+
+      <!-- Upstream LLM -->
+      <rect x="735" y="75" width="165" height="130" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="748" y="98" fill="var(--muted)" font-size="9.5" font-weight="600">UPSTREAM MODEL</text>
+      <text x="748" y="119" fill="var(--ink)" font-size="12" font-weight="700">Clean Prompt</text>
+      <text x="748" y="140" fill="var(--muted)" font-size="9.5">Zero-dep decision path</text>
+      <text x="748" y="156" fill="var(--muted)" font-size="9.5">High-SNR context</text>
+      <text x="748" y="172" fill="var(--muted)" font-size="9.5">Bounded attention</text>
+
+      <!-- Footer bar -->
+      <rect x="20" y="262" width="880" height="36" rx="6" fill="var(--svg-node)" stroke="var(--border)" />
+      <text x="36" y="284" fill="var(--muted)" font-size="10">Telemetry: Real-time SNR Ratio · Shannon Loop Entropy · Health Score · Credential-Free CORS Non-Root Proxy</text>
+
+      <!-- Arrows -->
+      <line x1="175" y1="140" x2="213" y2="140" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-04)" />
+      <line x1="430" y1="140" x2="468" y2="140" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-04)" />
+      <line x1="695" y1="140" x2="733" y2="140" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-04)" />
+    </svg>
+    <figcaption class="diagram-caption">
+      Figure 4.1 — Combined agent-snr + context-guard proxy pipeline. Low-SNR payload bloat is stripped before state-ledger compaction preserves exact operational identifiers.
+    </figcaption>
+  </figure>
+
+  <h2 id="failure-modes">3. Context Poisoning &amp; Loop Entropy Trade-offs</h2>
+  <ul>
+    <li>
+      <strong>Why Naive Summarization Fails:</strong> Calling an LLM to summarize conversation history every 10 turns routinely paraphrases or truncates exact identifiers—turning <code>port 8599</code> into "a local port" or dropping a 12-character commit SHA. <code>context-guard</code> decouples <em>facts</em> (stored verbatim in the structured <code>StateLedger</code>) from <em>narration</em> (pruned aggressively), guaranteeing zero identifier loss during compression.
+    </li>
+    <li>
+      <strong>Zero-Dependency Hot Path vs. Embedding Drift Checks:</strong> Computing cosine similarity via an external embedding API on every turn introduces 60–150ms of network latency and failure modes. <code>agent-snr</code> keeps its decision path zero-dependency in pure Python: lexical diversity, structural JSON/traceback noise heuristics, and Shannon action-hash entropy run in microseconds with zero external API keys.
+    </li>
+    <li>
+      <strong>Tuning Loop Entropy Thresholds:</strong> Legitimate multi-file refactoring legitimately invokes <code>edit_file</code> or <code>pytest</code> multiple times in sequence. Hashing only the tool name causes false-positive circuit trips. Instead, <code>agent-snr</code> hashes <code>(tool_name + normalized_argument_prefix)</code> so productive sequential edits keep high entropy while identical or near-identical failed retries trigger <code>TRIP_LOOP_BREAKER</code>.
+    </li>
+  </ul>
+
+  <h2 id="implementation">4. State-Ledger &amp; SNR Profiler Code</h2>
+  <p>
+    Core deterministic SNR scoring and Shannon loop-entropy circuit breaking in pure Python:
+  </p>
+
+  <Code code={snrGuardPy} lang="python" />
+
+  <p>
+    Snapshot emitted by the <code>context-guard</code> OpenAI-compatible proxy after compacting a 38.4k-token session down to 6.18k tokens while pinning constraints and verified IDs:
+  </p>
+
+  <Code code={proxyLedgerJson} lang="json" />
+
+  <h2 id="verification">5. Benchmark &amp; Fuzz Verification</h2>
+  <p>
+    Both systems are continuously verified in CI and integrated into <code>agent-benchmark-suite</code> (<code>≤ 3%</code> leaderboard drift gate):
+  </p>
+  <ul>
+    <li><strong><code>agent-snr</code>:</strong> 108/108 unit &amp; integration tests passing, strict <code>mypy</code> type checking, <code>ruff</code> clean, and <strong>163 fuzz probes with 0 crashes</strong> across adversarial malformed payloads.</li>
+    <li><strong><code>context-guard</code>:</strong> 41/41 tests passing, non-root Docker container builds on GHCR (<code>ghcr.io/sandeep-hipparagi/context-guard:0.1.0</code>), and credential-free CORS proxy isolation.</li>
+  </ul>
+</MonographLayout>

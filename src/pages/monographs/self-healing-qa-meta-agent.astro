@@ -1,0 +1,178 @@
+---
+import { Code } from 'astro:components';
+import MonographLayout from '../../layouts/MonographLayout.astro';
+import { MONOGRAPHS } from '../../data/monographs';
+
+const monograph = MONOGRAPHS[4];
+
+const forgeContractsTs = `// packages/core — FORGE Deterministic State Machine & Evidence Gate Contracts
+export type ForgePhase =
+  | 'EXPLORING_DOM'
+  | 'PLANNING_FLOWS'
+  | 'GENERATING_SPEC'
+  | 'EXECUTING_PLAYWRIGHT'
+  | 'CLASSIFYING_FAILURE'
+  | 'HEALING_PATCHED'
+  | 'HALTED_PRODUCT_BUG';
+
+export type FailureClass =
+  | 'SELECTOR_DRIFT'       // Healable ONLY if unique target confirmed in live DOM
+  | 'TIMING_RACE'          // Healable via deterministic web-first assertion wait
+  | 'AUTH_EXPIRED'         // Re-authenticate via AuthProvider; never mutate test
+  | 'PRODUCT_REGRESSION';  // Hard stop: HTTP 500, missing business data, broken flow
+
+export interface HealingEvidence {
+  failedLocator: string;
+  candidateLocator: string;
+  domMatchCount: number;        // MUST equal 1 (unique element invariant)
+  semanticRoleMatch: boolean;   // ARIA role + accessible name preserved
+  assertionModified: boolean;   // MUST be false (never weaken assertions)
+}
+
+export function canTransitionToHeal(
+  failure: FailureClass,
+  evidence: HealingEvidence
+): boolean {
+  if (failure !== 'SELECTOR_DRIFT' && failure !== 'TIMING_RACE') {
+    return false;
+  }
+  if (evidence.assertionModified) {
+    throw new Error('INVARIANT_VIOLATION: Healer cannot modify test assertions');
+  }
+  return evidence.domMatchCount === 1 && evidence.semanticRoleMatch;
+}`;
+
+const playwrightHealPatch = `// Example autonomous AST patch emitted after evidence gate passes:
+// Before (broken after design-system migration):
+//   await page.locator('button.btn-primary-v1').click();
+//
+// Evidence captured by Classifier:
+//   domMatchCount('button.btn-primary-v1') === 0
+//   getByRole('button', { name: 'Submit Claim' }).count() === 1
+//
+// After (verified unique ARIA role + preserved assertion):
+await page.getByRole('button', { name: 'Submit Claim' }).click();
+await expect(page.getByTestId('claim-receipt-id')).toBeVisible(); // Unmodified invariant`;
+---
+
+<MonographLayout monograph={monograph}>
+  <h2 id="abstract">1. Abstract &amp; Problem Statement</h2>
+  <p>
+    End-to-end Playwright test suites routinely rot faster than product teams can maintain them. A minor CSS refactor or button-class migration breaks dozens of CI tests, while naive "AI self-healing" QA tools introduce a far more dangerous failure mode: <strong>silent assertion weakening</strong>. When an unconstrained LLM is asked to "fix a failing Playwright test," it frequently rewrites <code>expect(status).toHaveText('Paid')</code> to match whatever broken error toast is currently on screen—turning a real production bug into a false-positive green build.
+  </p>
+  <p>
+    <strong>FORGE</strong> (Autonomous Test Orchestration Agent) solves this by treating QA automation as an evidence-gated <strong>Planner → Generator → Healer</strong> deterministic state machine. Pure domain rules live inside <code>packages/core</code>, isolated from browser drivers and LLM adapters, ensuring that healing transitions occur only when cryptographic DOM evidence proves a selector or timing shift without altering behavioral assertions.
+  </p>
+
+  <h2 id="architecture">2. Planner–Generator–Healer State Machine</h2>
+  <p>
+    FORGE ingests a target application URL and optional credential profile, then advances through four strictly bounded stages:
+  </p>
+  <ol>
+    <li><strong>Planner (DOM &amp; Route Graph Explorer):</strong> Launches an isolated Playwright browser context, authenticates via a pluggable <code>AuthProvider</code>, traverses reachable routes under a strict breadth-first depth budget, and extracts compact accessibility tree snapshots (ARIA roles, accessible names, form labels, and state transitions). Stripping raw Tailwind/DOM styling before feeding snapshots to the Planner reduces per-page context by ~85% and yields a structured test plan critiqued against functional coverage invariants before any spec is synthesized.</li>
+    <li><strong>Generator (Deterministic Playwright Synthesizer):</strong> Translates approved flow graphs into idiomatic Playwright TypeScript specs. Locators are ranked strictly by semantic durability: <code>getByTestId</code> &gt; <code>getByRole</code> &gt; <code>getByLabel</code> &gt; <code>getByText</code>, explicitly forbidding fragile structural XPath or nth-child CSS chains.</li>
+    <li><strong>Failure Classifier (Triage Gate):</strong> On any CI test failure, the Classifier correlates four signals—the Playwright trace zip, network HAR status codes, browser console/pageerror logs, and the live DOM snapshot at the moment of failure—to assign one of four mutually exclusive root-cause classes: <code>SELECTOR_DRIFT</code>, <code>TIMING_RACE</code>, <code>AUTH_EXPIRED</code>, or <code>PRODUCT_REGRESSION</code>.</li>
+    <li><strong>Healer (Evidence-Gated Patcher):</strong> Only <code>SELECTOR_DRIFT</code> and <code>TIMING_RACE</code> may enter healing. If an API call returned HTTP <code>500</code> or an assertion failed because a business entity never persisted in the backend response, FORGE transitions directly to <code>HALTED_PRODUCT_BUG</code>. Otherwise, the Healer must supply a verifiable <code>HealingEvidence</code> proof confirming <code>domMatchCount === 1</code>, preserved semantic ARIA role, and <code>assertionModified === false</code> before writing a minimal AST patch and re-running the suite.</li>
+  </ol>
+
+  <figure class="diagram-figure">
+    <svg viewBox="0 0 920 330" role="img" aria-label="FORGE Planner Generator Healer State Machine">
+      <defs>
+        <marker id="arr-05" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--svg-line)" />
+        </marker>
+      </defs>
+
+      <!-- State 1: Planner -->
+      <rect x="24" y="48" width="185" height="96" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="38" y="70" fill="var(--accent-blue)" font-size="9.5" font-weight="600">STATE 01 · PLANNER</text>
+      <text x="38" y="90" fill="var(--ink)" font-size="12.5" font-weight="700">DOM &amp; Route Map</text>
+      <text x="38" y="109" fill="var(--muted)" font-size="9.5">ARIA tree crawl + login</text>
+      <text x="38" y="125" fill="var(--muted)" font-size="9.5">Critiqued test plan JSON</text>
+
+      <!-- State 2: Generator -->
+      <rect x="246" y="48" width="195" height="96" rx="7" fill="var(--svg-node-blue)" stroke="var(--accent-blue)" />
+      <text x="260" y="70" fill="var(--accent-blue)" font-size="9.5" font-weight="600">STATE 02 · GENERATOR</text>
+      <text x="260" y="90" fill="var(--ink)" font-size="12.5" font-weight="700">Playwright Suite</text>
+      <text x="260" y="109" fill="var(--muted)" font-size="9.5">Role/Label-first locators</text>
+      <text x="260" y="125" fill="var(--muted)" font-size="9.5">Strict expect() invariants</text>
+
+      <!-- State 3: Runner & Classifier -->
+      <rect x="478" y="48" width="205" height="96" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="492" y="70" fill="var(--accent)" font-size="9.5" font-weight="600">STATE 03 · CLASSIFIER</text>
+      <text x="492" y="90" fill="var(--ink)" font-size="12.5" font-weight="700">Trace &amp; Failure Gate</text>
+      <text x="492" y="109" fill="var(--muted)" font-size="9.5">HAR + Console + Snapshot</text>
+      <text x="492" y="125" fill="var(--muted)" font-size="9.5">4-way root cause taxonomy</text>
+
+      <!-- Green Pass -->
+      <rect x="724" y="48" width="172" height="96" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="738" y="70" fill="var(--accent-blue)" font-size="9.5" font-weight="600">CI VERIFIED</text>
+      <text x="738" y="90" fill="var(--ink)" font-size="12.5" font-weight="700">Suite Passed</text>
+      <text x="738" y="109" fill="var(--muted)" font-size="9.5">Artifact &amp; replay trace</text>
+      <text x="738" y="125" fill="var(--muted)" font-size="9.5">Zero skipped assertions</text>
+
+      <!-- Bottom Left: Product Regression Hard Stop -->
+      <rect x="246" y="198" width="245" height="94" rx="7" fill="var(--svg-node)" stroke="#dc2626" />
+      <text x="260" y="220" fill="#dc2626" font-size="9.5" font-weight="700">HARD STOP · NO HEALING</text>
+      <text x="260" y="240" fill="var(--ink)" font-size="12" font-weight="700">Product Regression</text>
+      <text x="260" y="259" fill="var(--muted)" font-size="9.5">HTTP 5xx / Broken business state</text>
+      <text x="260" y="275" fill="var(--muted)" font-size="9.5">Fails build &amp; attaches HAR proof</text>
+
+      <!-- Bottom Right: Evidence-Gated Healer -->
+      <rect x="530" y="198" width="366" height="94" rx="7" fill="var(--svg-node-accent)" stroke="var(--accent)" />
+      <text x="544" y="220" fill="var(--accent)" font-size="9.5" font-weight="700">STATE 04 · EVIDENCE-GATED HEALER</text>
+      <text x="544" y="240" fill="var(--ink)" font-size="12" font-weight="700">Bounded Selector / Timing Patch</text>
+      <text x="544" y="259" fill="var(--muted)" font-size="9.5">Requires: domMatchCount === 1 &amp;&amp; semanticRoleMatch</text>
+      <text x="544" y="275" fill="var(--muted)" font-size="9.5">Invariant: assertionModified === false (AST enforced)</text>
+
+      <!-- Arrows -->
+      <line x1="209" y1="96" x2="244" y2="96" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-05)" />
+      <line x1="441" y1="96" x2="476" y2="96" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-05)" />
+      <line x1="683" y1="96" x2="722" y2="96" stroke="var(--accent-blue)" stroke-width="1.6" marker-end="url(#arr-05)" />
+
+      <line x1="530" y1="144" x2="410" y2="196" stroke="#dc2626" stroke-width="1.5" marker-end="url(#arr-05)" />
+      <line x1="620" y1="144" x2="680" y2="196" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-05)" />
+      <path d="M 530 245 L 502 245 L 502 155 L 480 120" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="3 3" marker-end="url(#arr-05)" />
+    </svg>
+    <figcaption class="diagram-caption">
+      Figure 5.1 — FORGE Planner–Generator–Healer state machine. Product regressions halt immediately; only unique, role-preserving selector or timing shifts may trigger an AST patch.
+    </figcaption>
+  </figure>
+
+  <h2 id="failure-modes">3. Healing Guardrails &amp; Flakiness Trade-offs</h2>
+  <ul>
+    <li>
+      <strong>Failure Mode: Ambiguous Multi-Match Locators.</strong> An LLM asked to fix <code>button.submit</code> might emit <code>locator('button').first()</code>, which silently clicks the wrong button in a modal or toolbar. Our <code>canTransitionToHeal</code> guard strictly enforces <code>domMatchCount === 1</code> on the live failure snapshot. If no unique semantic locator exists, healing aborts and flags missing <code>data-testid</code> instrumentation.
+    </li>
+    <li>
+      <strong>Failure Mode: Masking Timing Races with Arbitrary <code>waitForTimeout()</code>.</strong> Injecting <code>await page.waitForTimeout(3000)</code> hides real hydration or race bugs while slowing CI pipelines. FORGE prohibits fixed sleep timers in healed patches, allowing only web-first Playwright assertions (<code>expect(locator).toBeVisible()</code>) or network-idle predicates.
+    </li>
+    <li>
+      <strong>Failure Mode: Auth-Wall Thrashing Across Isolated Contexts.</strong> Creating a fresh browser context for every generated test spec forces repeated OTP/OAuth logins and triggers rate limiters on staging environments. FORGE isolates login into a single pre-flight <code>AuthProvider</code> step that persists Playwright <code>storageState</code> cookies/localStorage to an ephemeral run artifact, detects <code>401/302</code> redirects via the Classifier as <code>AUTH_EXPIRED</code>, and refreshes credentials out-of-band without mutating test assertions.
+    </li>
+    <li>
+      <strong>Trade-off: Strict Domain Isolation vs. Rapid Monolith Prototyping.</strong> Enforcing architectural boundaries with <code>dependency-cruiser</code> (keeping pure state rules in <code>packages/core</code> free of Playwright or model-SDK imports) slows initial bootstrap, but allows deterministic replay tests (<code>EC-00</code>) to verify state transitions in milliseconds without spinning up Chromium.
+    </li>
+  </ul>
+
+  <h2 id="implementation">4. State Contracts &amp; Healer Patch Protocol</h2>
+  <p>
+    Pure domain invariants in <code>packages/core</code> enforce the evidence gate before any AST patch is written to disk:
+  </p>
+
+  <Code code={forgeContractsTs} lang="ts" />
+
+  <p>
+    Resulting minimal AST diff produced by the Healer when a design-system migration renames CSS utility classes while preserving accessible button semantics:
+  </p>
+
+  <Code code={playwrightHealPatch} lang="ts" />
+
+  <h2 id="verification">5. Replay &amp; Determinism Gates</h2>
+  <p>
+    FORGE pins its runtime toolchain (Node <code>22.11.0</code>, pnpm <code>10.12.1</code>) and enforces strict module boundaries via <code>.dependency-cruiser.cjs</code>: <code>packages/core</code> owns pure domain state transitions and evidence gates with zero imports from Playwright, HTTP servers, or LLM adapters. Before any live Chromium browser runs, <code>pnpm verify</code> executes ESLint, TypeScript strict typechecking, and the browser-free <code>EC-00</code> deterministic replay smoke check—proving that historical trace fixtures reproduce identical classification and healing decisions bit-for-bit across commits.
+  </p>
+  <p>
+    In field deployments against rapidly iterating SaaS dashboards, this separation eliminates two classic CI failure loops: runaway agent healing on genuine backend regressions, and non-reproducible test generation caused by nondeterministic DOM crawl ordering. Every healed pull request includes the serialized <code>HealingEvidence</code> JSON alongside the Playwright trace artifact so engineers can audit why a selector changed in under ten seconds.
+  </p>
+</MonographLayout>

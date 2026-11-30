@@ -1,0 +1,210 @@
+---
+import { Code } from 'astro:components';
+import MonographLayout from '../../layouts/MonographLayout.astro';
+import { MONOGRAPHS } from '../../data/monographs';
+
+const monograph = MONOGRAPHS[2];
+
+const cyberSaarthiSchema = `// cybersaarthi — Contract-verified CyberGuard 1930 triage & evidence schema
+export type FraudTaxonomy =
+  | 'BESCOM_UTILITY_SCAM'
+  | 'REMOTE_ACCESS_APK'
+  | 'DIGITAL_ARREST_EXTORTION'
+  | 'UPI_PHISHING_COLLECT';
+
+export interface EvidenceArtifact {
+  artifactId: string;
+  mimeType: 'audio/webm' | 'image/jpeg' | 'application/pdf';
+  sha256Digest: string;        // Computed at Cloudflare Worker ingress
+  audioIntegrityValid: boolean; // Rejects forged/synthetic container headers
+  extractedUtrHashes: string[]; // Strictly validated 12-digit numeric UTR/RRN
+}
+
+export interface StatutoryMapping {
+  primaryStatute: 'BNS_2023' | 'IT_ACT_2000';
+  sections: string[];          // e.g. ['BNS 318(4)', 'IT Act 66D']
+  missingCriticalFields: string[];
+  ncrpFilingReady: boolean;
+  hitlEscalationRequired: boolean;
+  riskScore: number;           // 0.00 - 1.00 deterministic + entity score
+}`;
+
+const drizzleRouteTs = `// Cloudflare Workers + D1 Drizzle ORM (Zero raw SQL interpolation)
+import { drizzle } from 'drizzle-orm/d1';
+import { eq } from 'drizzle-orm';
+import { cyberReports, evidenceBlobs } from '../db/schema';
+
+export async function finalizeTriageIntake(
+  env: Env,
+  reportId: string,
+  audioBuffer: ArrayBuffer,
+  transcript: string
+) {
+  const db = drizzle(env.DB);
+
+  // 1. Deterministic cryptographic evidence hash at edge ingress
+  const hashBuf = await crypto.subtle.digest('SHA-256', audioBuffer);
+  const sha256Digest = [...new Uint8Array(hashBuf)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  // 2. Reject forged/corrupted audio containers prior to STT/LLM inference
+  if (!verifyAudioContainerSignature(audioBuffer)) {
+    return Response.json(
+      { error: 'FORGED_AUDIO_INTEGRITY_REJECTED', sha256Digest },
+      { status: 422 }
+    );
+  }
+
+  // 3. Extract 12-digit UTR/RRN hashes & check HITL threshold
+  const utrs = Array.from(transcript.matchAll(/\\b\\d{12}\\b/g), (m) => m[0]);
+  const riskScore = scoreEntityRisk(transcript); // APK links, extortion keywords
+  const hitlEscalationRequired = utrs.length === 0 || riskScore >= 0.82;
+
+  await db
+    .update(cyberReports)
+    .set({
+      evidenceSha256: sha256Digest,
+      utrCount: utrs.length,
+      riskScore,
+      status: hitlEscalationRequired ? 'HITL_OFFICER_REVIEW' : 'NCRP_DRAFT_READY',
+    })
+    .where(eq(cyberReports.id, reportId));
+
+  return Response.json({ reportId, sha256Digest, utrs, hitlEscalationRequired });
+}`;
+---
+
+<MonographLayout monograph={monograph}>
+  <h2 id="abstract">1. Abstract &amp; Problem Statement</h2>
+  <p>
+    Deploying AI into public-sector legal aid and citizen cyber-fraud triage exposes every assumption that breaks outside Silicon Valley tech demos. On India's National Cyber Crime Reporting Portal (NCRP / 1930 Helpline), <strong>over 40% of citizen complaints</strong> are delayed, misrouted, or closed without bank lien action due to structural filing defects: missing 12-digit UTR/RRN transaction reference hashes, incorrect fraud sub-category selection, or incomplete statutory narratives under the <strong>Bharatiya Nyaya Sanhita (BNS) 2023</strong> and IT Act 2000.
+  </p>
+  <p>
+    Citizens reporting active financial fraud (BESCOM utility scams, malicious remote-access <code>.apk</code> sideloading, or "digital arrest" extortion calls) rarely type clean English prose. They upload blurry UPI screenshots and speak panicked, code-switched Hindi, Kannada, or Hinglish voice notes over degraded 3G/4G connections.
+  </p>
+  <p>
+    This monograph details the field architecture behind <strong>NyayaRakshak</strong> (a multi-stage OCR + BNS 2023 statutory defect auditor running on Google Cloud Run in <code>asia-south1</code>) and <strong>CyberGuard 1930 / cybersaarthi</strong> (a TypeScript multilingual Indic voice triage and cryptographic evidence pipeline deployed on Cloudflare Workers + D1).
+  </p>
+
+  <h2 id="architecture">2. Civic Triage Pipeline Architecture</h2>
+  <p>
+    Both systems share a strict separation between noisy perceptual extraction (STT/OCR) and deterministic statutory validation:
+  </p>
+  <ol>
+    <li>
+      <strong>Edge Voice &amp; Evidence Ingress (Cloudflare Workers + D1):</strong> Citizen voice recordings and bank receipts enter through an edge worker that computes a canonical <code>SHA-256</code> evidence digest immediately upon upload, validates audio container headers to reject forged/tampered media, and persists metadata via parameterized Drizzle ORM binds on D1 SQLite (zero raw SQL interpolation).
+    </li>
+    <li>
+      <strong>Multilingual Indic Speech &amp; Multi-Stage OCR:</strong> Audio streams route through sovereign Indic STT/TTS models (Sarvam AI / SLNG Sovereign Speech Gateway) to normalize code-switched speech, while uploaded bank receipts pass through multi-stage OCR tuned for UPI/IMPS/NEFT reference blocks.
+    </li>
+    <li>
+      <strong>Entity Risk Scoring &amp; Statutory Defect Audit:</strong> A deterministic parser validates extracted 12-digit UTR/RRN hashes, flags high-risk fraud indicators (<code>.apk</code> package names, remote-desktop tools, coercion phrases), maps factual elements to BNS 2023 / IT Act 2000 provisions, and computes a procedural completeness score before generating a police-ready complaint draft.
+    </li>
+  </ol>
+
+  <figure class="diagram-figure">
+    <svg viewBox="0 0 920 320" role="img" aria-label="NyayaRakshak and CyberGuard 1930 Architecture">
+      <defs>
+        <marker id="arr-03" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--svg-line)" />
+        </marker>
+      </defs>
+
+      <!-- Left: Citizen Input -->
+      <rect x="18" y="75" width="150" height="140" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="30" y="98" fill="var(--muted)" font-size="9.5" font-weight="600">NOISY FIELD INPUT</text>
+      <text x="30" y="120" fill="var(--ink)" font-size="12" font-weight="700">Citizen Intake</text>
+      <text x="30" y="142" fill="var(--muted)" font-size="10">Indic Voice (STT)</text>
+      <text x="30" y="159" fill="var(--muted)" font-size="10">UPI / Bank Receipts</text>
+      <text x="30" y="176" fill="var(--muted)" font-size="10">APK / Call Metadata</text>
+
+      <!-- Edge Ingress -->
+      <rect x="206" y="42" width="190" height="92" rx="7" fill="var(--svg-node-blue)" stroke="var(--accent-blue)" />
+      <text x="218" y="64" fill="var(--accent-blue)" font-size="9.5" font-weight="600">EDGE GATEWAY (WORKERS)</text>
+      <text x="218" y="84" fill="var(--ink)" font-size="12" font-weight="700">Evidence Integrity</text>
+      <text x="218" y="102" fill="var(--muted)" font-size="9.5">SHA-256 Digest + Audio Check</text>
+      <text x="218" y="118" fill="var(--muted)" font-size="9.5">Drizzle ORM D1 Persistence</text>
+
+      <!-- Perceptual Extraction -->
+      <rect x="206" y="158" width="190" height="92" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="218" y="180" fill="var(--muted)" font-size="9.5" font-weight="600">CLOUD RUN (ASIA-SOUTH1)</text>
+      <text x="218" y="200" fill="var(--ink)" font-size="12" font-weight="700">Indic STT &amp; OCR</text>
+      <text x="218" y="218" fill="var(--muted)" font-size="9.5">Sarvam / SLNG Speech</text>
+      <text x="218" y="234" fill="var(--muted)" font-size="9.5">12-digit UTR/RRN Extract</text>
+
+      <!-- Statutory Defect Audit -->
+      <rect x="442" y="75" width="215" height="140" rx="7" fill="var(--svg-node-accent)" stroke="var(--accent)" />
+      <text x="454" y="98" fill="var(--accent)" font-size="9.5" font-weight="600">DETERMINISTIC AUDITOR</text>
+      <text x="454" y="120" fill="var(--ink)" font-size="12" font-weight="700">BNS 2023 &amp; Risk Gate</text>
+      <text x="454" y="142" fill="var(--muted)" font-size="9.5">1. Verify UTR/RRN presence</text>
+      <text x="454" y="159" fill="var(--muted)" font-size="9.5">2. Score APK/extortion risk</text>
+      <text x="454" y="176" fill="var(--muted)" font-size="9.5">3. Map BNS 2023 + IT Act</text>
+      <text x="454" y="193" fill="var(--muted)" font-size="9.5">4. Contract schema check</text>
+
+      <!-- Output & HITL -->
+      <rect x="704" y="42" width="196" height="92" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="716" y="64" fill="var(--accent-blue)" font-size="9.5" font-weight="600">CONFIDENCE ≥ THRESHOLD</text>
+      <text x="716" y="84" fill="var(--ink)" font-size="12" font-weight="700">NCRP Filing Package</text>
+      <text x="716" y="102" fill="var(--muted)" font-size="9.5">Police-ready PDF + JSON</text>
+      <text x="716" y="118" fill="var(--muted)" font-size="9.5">Indic TTS Voice Guidance</text>
+
+      <rect x="704" y="158" width="196" height="92" rx="7" fill="var(--svg-node-accent)" stroke="var(--accent)" />
+      <text x="716" y="180" fill="var(--accent)" font-size="9.5" font-weight="600">MISSING UTR / HIGH RISK</text>
+      <text x="716" y="200" fill="var(--ink)" font-size="12" font-weight="700">HITL Officer Escalation</text>
+      <text x="716" y="218" fill="var(--muted)" font-size="9.5">1930 Helpline Priority Queue</text>
+      <text x="716" y="234" fill="var(--muted)" font-size="9.5">Preserves Evidence Hash</text>
+
+      <!-- Bottom telemetry strip -->
+      <rect x="18" y="274" width="882" height="34" rx="6" fill="var(--svg-node)" stroke="var(--border)" />
+      <text x="34" y="295" fill="var(--muted)" font-size="10">Latency Budget: Edge Ingress &lt;45ms · STT + OCR &lt;1,100ms · Deterministic Statutory Audit &lt;15ms · 15/15 Contract-Verified Routes</text>
+
+      <!-- Arrows -->
+      <line x1="168" y1="115" x2="204" y2="88" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-03)" />
+      <line x1="168" y1="175" x2="204" y2="204" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-03)" />
+      <line x1="396" y1="88" x2="440" y2="125" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-03)" />
+      <line x1="396" y1="204" x2="440" y2="165" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-03)" />
+      <line x1="657" y1="120" x2="702" y2="88" stroke="var(--accent-blue)" stroke-width="1.6" marker-end="url(#arr-03)" />
+      <line x1="657" y1="172" x2="702" y2="204" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arr-03)" />
+    </svg>
+    <figcaption class="diagram-caption">
+      Figure 3.1 — Regulated civic AI pipeline combining Cloudflare Workers/D1 edge integrity with Cloud Run statutory auditing and HITL escalation.
+    </figcaption>
+  </figure>
+
+  <h2 id="failure-modes">3. Latency Budgets, Noisy Inputs &amp; HITL Thresholds</h2>
+  <ul>
+    <li>
+      <strong>Latency Budgets on Voice Triage:</strong> During active 1930 helpline triage, conversational pauses exceeding 1.8 seconds cause distressed callers to repeat themselves or hang up, corrupting turn boundaries. Running session validation, Drizzle D1 writes, and entity risk scoring directly in Cloudflare Workers keeps control-plane overhead under 45ms, reserving the remaining ~1.2s budget strictly for Indic STT/TTS streaming.
+    </li>
+    <li>
+      <strong>Noisy OCR &amp; Bank Reference Normalization:</strong> Screenshots from regional banking apps frequently crop digits or render low-contrast fonts where OCR confuses <code>0/O</code> or <code>1/I</code> inside 12-digit UTRs. Rather than trusting raw LLM OCR transcription, the pipeline runs deterministic pattern normalization on the numeric region and rejects any candidate UTR failing exact 12-digit length or bank prefix checks—prompting the citizen immediately via voice for verbal confirmation.
+    </li>
+    <li>
+      <strong>Human-in-the-Loop (HITL) Escalation Thresholds:</strong> Automated statutory mapping must never silently hallucinate penal sections or suppress urgent cases. When <code>utrs.length === 0</code> (meaning the citizen cannot locate a transaction reference within two prompts) or <code>riskScore &gt;= 0.82</code> (active remote-access APK compromise or ongoing coercion), the state machine halts automated drafting and escalates directly to a human triage operator with the pre-computed SHA-256 evidence bundle intact.
+    </li>
+  </ul>
+
+  <div class="callout callout-blue">
+    <div class="callout-title">Provenance Invariant</div>
+    In legal and law-enforcement workflows, an unverified statutory citation is worse than no citation. Downstream narrative generation is constrained by <code>CyberSaarthiResponse</code> schema validation and <code>provenance-guard</code> Tier 1–5 source rules so only statutes grounded in the audited intake record appear in the final NCRP filing package.
+  </div>
+
+  <h2 id="implementation">4. Statutory Schemas &amp; Evidence Hashing</h2>
+  <p>
+    Type-safe contracts bridge the React/Next.js frontend, Cloudflare Workers API routes, and statutory audit engine:
+  </p>
+
+  <Code code={cyberSaarthiSchema} lang="ts" />
+
+  <p>
+    Edge ingress computes the cryptographic SHA-256 digest of uploaded audio prior to STT processing and persists state exclusively through parameterized Drizzle ORM queries:
+  </p>
+
+  <Code code={drizzleRouteTs} lang="ts" />
+
+  <h2 id="verification">5. Field Deployment Invariants</h2>
+  <p>
+    In <code>cybersaarthi</code>, build verification enforces a strict <strong>15/15 fetch→route API contract map</strong> across <strong>19 backend routes</strong>, <strong>20/20 automated tests</strong>, zero critical/high dependency CVEs (<code>next 16.4.6</code>), clean <code>tsc</code>/<code>eslint</code> runs, and automated rejection of forged audio uploads. Meanwhile, <code>nyaya-rakshak</code> runs containerized frontend and FastAPI backend services on Google Cloud Run (<code>asia-south1</code>) with full Swagger/OpenAPI contract validation.
+  </p>
+</MonographLayout>

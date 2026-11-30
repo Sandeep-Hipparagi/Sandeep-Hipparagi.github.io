@@ -1,0 +1,97 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { MONOGRAPHS } from '../data/monographs';
+---
+
+<BaseLayout
+  title="Resume & Engineering Proof Summary — Sandeep Hipparagi"
+  description="Forward Deployed AI Engineer (FDE) Resume Summary, Production Systems Matrix, Open-Source Packages, and Research — Sandeep Hipparagi."
+  canonicalPath="/resume/"
+>
+  <div class="container-narrow" style="padding-top: 2.75rem; padding-bottom: 4.5rem;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:1rem; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:1.5rem; margin-bottom:2rem;">
+      <div>
+        <div class="eyebrow" style="margin-bottom:0.5rem;">
+          <span>Forward Deployed AI Engineer · Systems Architect</span>
+        </div>
+        <h1 style="font-family:var(--font-serif); font-size:2.2rem; line-height:1.1; letter-spacing:-0.02em; margin:0 0 0.5rem;">
+          Sandeep Hipparagi
+        </h1>
+        <p style="margin:0; color:var(--muted); font-family:var(--font-mono); font-size:0.8rem;">
+          Bengaluru, India (US Remote / IST–PST Overlap) · 4+ Years Distributed Systems &amp; Applied AI
+        </p>
+      </div>
+
+      <button type="button" class="action-btn no-print" onclick="window.print()">
+        Print / Save PDF
+      </button>
+    </div>
+
+    <div class="prose">
+      <h2>Engineering Thesis</h2>
+      <p>
+        I build the <strong>deterministic control layer around probabilistic models</strong>: zero-trust MCP policy enclaves that fail closed, state-ledger context firewalls that prevent quadratic token bloat, sub-millisecond Pareto inference routers, and vertical AI pipelines deployed into regulated legal, fintech, and sovereign environments.
+      </p>
+
+      <h2>Experience</h2>
+      <ul>
+        <li>
+          <strong>BluePatterns AI</strong> — <em>Co-Founder &amp; Lead Forward Deployed AI Engineer</em> (Apr 2025 – Present)<br />
+          Architected and shipped multi-agent deterministic runtimes (<code>aware-ai</code>, <code>aegis-core</code>, <code>context-guard</code>, <code>agent-snr</code>), statutory legal &amp; Indic voice cyber-fraud triage pipelines (<code>nyaya-rakshak</code>, <code>cybersaarthi</code>), and air-gapped QLoRA/GGUF models.
+        </li>
+        <li>
+          <strong>Tata Consultancy Services (TCS)</strong> — <em>Senior System Engineer</em> (Dec 2022 – May 2025)<br />
+          Engineered enterprise Python microservices, high-throughput PostgreSQL/Redis transaction pipelines, and fault-tolerant integration harnesses.
+        </li>
+        <li>
+          <strong>NIT Tiruchirappalli</strong> — <em>Engineer Intern</em> (2020 – 2021)<br />
+          Applied machine learning and recommendation systems research; published peer-reviewed IEEE paper at ICIRCA 2021.
+        </li>
+      </ul>
+
+      <h2>Published Research &amp; Open-Source Artifacts</h2>
+      <ul>
+        <li>
+          <strong>IEEE ICIRCA 2021:</strong>{' '}
+          <a href="https://ieeexplore.ieee.org/document/9544976" target="_blank" rel="noopener noreferrer">
+            Artist Based Video Recommendation System using Machine Learning
+          </a>
+        </li>
+        <li>
+          <strong>npm Packages:</strong> <code>@aegiscore-ai/core</code>, <code>@sandeep-hipparagi/aegis-core@0.1.3</code>, <code>@sandeep-hipparagi/aegis-sdk@0.1.3</code>, <code>@sandeep-hipparagi/skipper-ui@1.0.1</code>
+        </li>
+        <li>
+          <strong>PyPI Packages:</strong> <code>aegiscore-ai</code>, <code>agent-snr</code>, <code>context-guards</code>, <code>pareto-router</code>, <code>provenance-guard</code>, <code>sentinel-mcp</code>
+        </li>
+        <li>
+          <strong>Hugging Face Models:</strong>{' '}
+          <a href="https://huggingface.co/Sandeep4235/Qwen3-4B-PromptCraft-GGUF" target="_blank" rel="noopener noreferrer">Qwen3-4B-PromptCraft-GGUF</a>,{' '}
+          <a href="https://huggingface.co/Sandeep4235/llama3-8b-Wisdom-gguf" target="_blank" rel="noopener noreferrer">llama3-8b-Wisdom-gguf</a>,{' '}
+          <a href="https://huggingface.co/Sandeep4235/llama3-2-lora-wisdom" target="_blank" rel="noopener noreferrer">llama3-2-lora-wisdom</a>
+        </li>
+      </ul>
+
+      <h2>Technical Monographs Index</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Monograph</th>
+              <th>Primary Systems</th>
+            </tr>
+          </thead>
+          <tbody>
+            {MONOGRAPHS.map((m) => (
+              <tr>
+                <td><code>{m.num}</code></td>
+                <td><a href={`/monographs/${m.slug}/`}>{m.title}</a></td>
+                <td>{m.tags.slice(0, 3).join(' · ')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

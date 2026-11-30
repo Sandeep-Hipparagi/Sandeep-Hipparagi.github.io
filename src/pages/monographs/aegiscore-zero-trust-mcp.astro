@@ -1,0 +1,238 @@
+---
+import { Code } from 'astro:components';
+import MonographLayout from '../../layouts/MonographLayout.astro';
+import { MONOGRAPHS } from '../../data/monographs';
+
+const monograph = MONOGRAPHS[0];
+
+const tsSdkCode = `import {
+  GatewayPipeline,
+  PolicyEngine,
+  SchemaValidator,
+  WormAuditLedger,
+  SandboxRunner,
+  HitlInterceptor,
+  tokenize,
+  detokenize,
+  type IntentPayload,
+  type PolicyContract,
+} from '@aegiscore-ai/core';
+
+const dbMutationContract: PolicyContract = {
+  id: 'enterprise-pg-mutation-v1',
+  tool: 'postgres_execute_mutation',
+  allowedCategories: ['WRITE'],
+  capabilityScope: 'tenant:finops:ledger:write',
+  failClosed: true,
+  rules: [
+    {
+      id: 'require-where-clause',
+      field: 'parameters.sql',
+      operator: 'MATCHES_REGEX',
+      value: '^(UPDATE|INSERT)\\\\b(?!.*\\\\bDROP\\\\b)(?!.*\\\\bTRUNCATE\\\\b)',
+      effect: 'DENY_ON_MISMATCH',
+    },
+    {
+      id: 'hitl-high-value-adjustment',
+      field: 'parameters.amountCents',
+      operator: 'GREATER_THAN',
+      value: 500_000, // > $5,000 requires human sign-off
+      effect: 'REQUIRES_ESCALATION',
+    },
+  ],
+};
+
+const ledger = new WormAuditLedger('./var/aegis-worm-audit.jsonl');
+const pipeline = new GatewayPipeline({
+  validator: new SchemaValidator(),
+  policy: new PolicyEngine([dbMutationContract]),
+  hitl: new HitlInterceptor({ timeoutMs: 300_000 }),
+  executor: new SandboxRunner({ timeoutMs: 5_000, networkEgress: 'DENY' }),
+  ledger,
+});
+
+// 1. Redact DPDP/HIPAA PII before context ever reaches an upstream LLM
+const { sanitizedText, vaultId } = tokenize(
+  'Adjust ledger for customer Aadhaar 4829-1920-3312 (email: r.iyer@acme.in)',
+  { standard: ['DPDP_2023', 'HIPAA'] }
+);
+
+// 2. Intercept MCP tool call intent BEFORE database side-effects execute
+const intent: IntentPayload = {
+  intentId: 'int_01JDR8X9K2M4',
+  timestamp: new Date().toISOString(),
+  agent: {
+    agentId: 'finops-reconciler',
+    role: 'billing-operator',
+    tenantId: 'tenant_acme_us',
+    sessionId: 'sess_991a',
+    riskTier: 'HIGH',
+  },
+  tool: 'postgres_execute_mutation',
+  actionCategory: 'WRITE',
+  idempotencyKey: 'idem_reconcile_2026_11_30_881',
+  parameters: {
+    sql: 'UPDATE invoice_adjustments SET status = $1 WHERE account_ref = $2',
+    bindings: ['CREDITED', 'tok_aadhaar_7f9a'],
+    amountCents: 620_000,
+  },
+};
+
+const verdict = await pipeline.evaluateAndExecute(intent, async (approved) => {
+  // Detokenize strictly inside the VPC boundary at execution time
+  const resolvedBindings = detokenize(approved.parameters.bindings, vaultId);
+  return dbPool.query(approved.parameters.sql, resolvedBindings);
+});`;
+
+const wormEntryJson = `{
+  "seq": 4182,
+  "timestamp": "2026-11-30T08:14:22.419Z",
+  "intentId": "int_01JDR8X9K2M4",
+  "agentId": "finops-reconciler",
+  "tool": "postgres_execute_mutation",
+  "actionCategory": "WRITE",
+  "decision": "REQUIRES_ESCALATION",
+  "ruleTriggered": "hitl-high-value-adjustment",
+  "payloadDigest": "9c3d8e21f7b0a4d1187e6b54c22e901a4e0c87d1139a6d33b0e8902a1f4c77b1",
+  "prevHash": "4a91f0d2b8c3e71450a69128d40f3b1e9c2a5470811e3d6b9a22f0c8114d5a09",
+  "entryHash": "e7f12b40c9a831d5529e0411b6a7c832d1f4908e3a6c55b2098d17f42a3c60e8"
+}`;
+---
+
+<MonographLayout monograph={monograph}>
+  <h2 id="abstract">1. Abstract &amp; Problem Statement</h2>
+  <p>
+    In enterprise forward-deployed engineering engagements, the gap between a working LLM agent demo and a production deployment is rarely model intelligence—it is <strong>execution trust</strong>. Standard Model Context Protocol (MCP) integrations connect probabilistic language models directly to internal SQL databases, ERP APIs, and cloud infrastructure via thin JSON-RPC wrappers. When an agent ingests untrusted external documents—support tickets, vendor PDFs, webhook payloads, or scraped web pages—indirect prompt injection can silently hijack tool arguments.
+  </p>
+  <p>
+    Relying on system-prompt instructions ("never run destructive queries" or "do not exfiltrate customer PII") is fundamentally unsound: you cannot enforce security boundaries in the same stochastic token space that an attacker controls. Once a model emits a malicious <code>tool_call</code>, conventional MCP servers execute it immediately with ambient service-account credentials.
+  </p>
+  <p>
+    <strong>AegisCore</strong> (<code>@aegiscore-ai/core</code> on npm, <code>aegiscore-ai</code> on PyPI, and <code>sentinel-mcp</code> for registry-ready MCP deployments) solves this by inserting a deterministic, fail-closed reverse-proxy policy enclave between the reasoning plane and tool execution plane. Every tool intent is schema-validated, evaluated against declarative invariants, scrubbed of PII prior to egress, optionally paused at a Human-in-the-Loop (HITL) gate, and committed to a SHA-256 hash-chained Write-Once-Read-Many (WORM) audit ledger before any side effect touches production state.
+  </p>
+
+  <h2 id="architecture">2. Enclave System Architecture</h2>
+  <p>
+    The AegisCore runtime treats the LLM strictly as an untrusted intent proposer. The control plane operates on a zero-network, deterministic evaluation path with five sequential stages:
+  </p>
+  <ol>
+    <li><strong>Pre-Egress PII Vault (<code>tokenize</code> / <code>detokenize</code>):</strong> Regex + NER entity detectors identify regulated fields (Aadhaar, PAN, SSN, MRN, IBAN, email) before context crosses into external inference providers. Tokens are stored in an ephemeral session vault (<code>shredVault</code> on session teardown) and re-hydrated only inside the execution boundary.</li>
+    <li><strong>MCP Adapter &amp; Schema Gate (<code>McpServerAdapter</code> + <code>SchemaValidator</code>):</strong> Strips unexpected keys, rejects prototype-pollution vectors, enforces strict JSON Schema types, and requires a typed <code>ActionCategory</code> (<code>READ</code>, <code>WRITE</code>, <code>EXECUTE</code>, <code>TRANSFER</code>, <code>DELETE</code>, <code>ADMIN</code>).</li>
+    <li><strong>Capability &amp; Invariant Policy Engine (<code>PolicyEngine</code>):</strong> Evaluates least-privilege capability scopes (e.g., <code>tenant:finops:ledger:write</code>) and deterministic predicates (<code>MATCHES_REGEX</code>, <code>LESS_THAN_OR_EQUAL</code>, <code>IN</code>) with fail-closed semantics: any missing rule or evaluation error yields <code>BLOCKED</code>.</li>
+    <li><strong>HITL Escalation Interceptor (<code>HitlInterceptor</code>):</strong> High-blast-radius actions (transfers above threshold, schema migrations, external emails) emit <code>REQUIRES_ESCALATION</code>, suspending execution until an authorized operator signs a cryptographic approval token.</li>
+    <li><strong>Sandboxed Execution &amp; WORM Ledger (<code>SandboxRunner</code> + <code>WormAuditLedger</code>):</strong> Approved intents execute inside a resource-bounded, egress-denied sandbox while every transition (approved, blocked, or escalated) appends a hash-chained record anchored to <code>GENESIS_HASH</code>.</li>
+  </ol>
+
+  <figure class="diagram-figure">
+    <svg viewBox="0 0 920 340" role="img" aria-label="AegisCore Zero-Trust MCP Enclave Architecture">
+      <defs>
+        <marker id="arr-01" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--svg-line)" />
+        </marker>
+      </defs>
+
+      <!-- Trust boundary -->
+      <rect x="215" y="18" width="510" height="225" rx="9" fill="none" stroke="var(--accent)" stroke-width="1.4" stroke-dasharray="5 4" />
+      <text x="230" y="38" fill="var(--accent)" font-size="10.5" font-weight="700">VPC ZERO-TRUST POLICY ENCLAVE (FAIL-CLOSED)</text>
+
+      <!-- Left: Untrusted LLM / Agent -->
+      <rect x="18" y="65" width="160" height="125" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="30" y="88" fill="var(--muted)" font-size="9.5" font-weight="600">UNTRUSTED PROPOSER</text>
+      <text x="30" y="109" fill="var(--ink)" font-size="12.5" font-weight="700">LLM / Agent Loop</text>
+      <text x="30" y="128" fill="var(--muted)" font-size="10">Tokenized context only</text>
+      <text x="30" y="144" fill="var(--muted)" font-size="10">Emits IntentPayload</text>
+      <text x="30" y="160" fill="var(--muted)" font-size="10">No raw DB creds</text>
+
+      <!-- PII Sanitizer -->
+      <rect x="232" y="56" width="142" height="72" rx="6" fill="var(--svg-node-blue)" stroke="var(--accent-blue)" />
+      <text x="244" y="76" fill="var(--accent-blue)" font-size="9.5" font-weight="600">DPDP / HIPAA</text>
+      <text x="244" y="95" fill="var(--ink)" font-size="11.5" font-weight="700">PII Vault</text>
+      <text x="244" y="112" fill="var(--muted)" font-size="9.5">tokenize / shredVault</text>
+
+      <!-- Schema + Policy -->
+      <rect x="398" y="56" width="152" height="72" rx="6" fill="var(--svg-node-accent)" stroke="var(--accent)" />
+      <text x="410" y="76" fill="var(--accent)" font-size="9.5" font-weight="600">DETERMINISTIC GATE</text>
+      <text x="410" y="95" fill="var(--ink)" font-size="11.5" font-weight="700">Schema + Policy</text>
+      <text x="410" y="112" fill="var(--muted)" font-size="9.5">Capability + Regex AST</text>
+
+      <!-- HITL + Sandbox -->
+      <rect x="572" y="56" width="138" height="72" rx="6" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="584" y="76" fill="var(--muted)" font-size="9.5" font-weight="600">EXECUTION BOUNDARY</text>
+      <text x="584" y="95" fill="var(--ink)" font-size="11.5" font-weight="700">HITL + Sandbox</text>
+      <text x="584" y="112" fill="var(--muted)" font-size="9.5">detokenize &amp; run</text>
+
+      <!-- Decision outcomes inside enclave -->
+      <rect x="232" y="156" width="478" height="70" rx="6" fill="var(--svg-node)" stroke="var(--border)" />
+      <text x="246" y="177" fill="var(--ink)" font-size="11" font-weight="700">Verdict Matrix:</text>
+      <text x="246" y="196" fill="var(--accent-blue)" font-size="10">APPROVED → Execute in Sandbox</text>
+      <text x="246" y="212" fill="var(--accent)" font-size="10">REQUIRES_ESCALATION → Suspend for Operator Sign-off</text>
+      <text x="515" y="196" fill="#dc2626" font-size="10">BLOCKED → Fail-Closed Reject</text>
+      <text x="515" y="212" fill="var(--muted)" font-size="10">Idempotency Key Checked</text>
+
+      <!-- Target Enterprise Systems -->
+      <rect x="752" y="65" width="150" height="125" rx="7" fill="var(--svg-node)" stroke="var(--border-strong)" />
+      <text x="764" y="88" fill="var(--muted)" font-size="9.5" font-weight="600">PROTECTED TARGETS</text>
+      <text x="764" y="109" fill="var(--ink)" font-size="12.5" font-weight="700">Enterprise APIs</text>
+      <text x="764" y="128" fill="var(--muted)" font-size="10">PostgreSQL / ERP</text>
+      <text x="764" y="144" fill="var(--muted)" font-size="10">Cloud &amp; SaaS Tools</text>
+      <text x="764" y="160" fill="var(--muted)" font-size="10">Scoped Credentials</text>
+
+      <!-- WORM Audit Ledger -->
+      <rect x="215" y="264" width="510" height="58" rx="7" fill="var(--svg-node-accent)" stroke="var(--accent)" />
+      <text x="232" y="287" fill="var(--accent)" font-size="11" font-weight="700">WormAuditLedger (Append-Only SHA-256 Hash Chain)</text>
+      <text x="232" y="306" fill="var(--muted)" font-size="10">GENESIS_HASH → H₀(intent, verdict, ts) → H₁(H₀, ...) → 100% Tamper Detection</text>
+
+      <!-- Arrows -->
+      <line x1="178" y1="92" x2="230" y2="92" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-01)" />
+      <line x1="374" y1="92" x2="396" y2="92" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-01)" />
+      <line x1="550" y1="92" x2="570" y2="92" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-01)" />
+      <line x1="710" y1="92" x2="750" y2="92" stroke="var(--svg-line)" stroke-width="1.6" marker-end="url(#arr-01)" />
+      <line x1="474" y1="226" x2="474" y2="262" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="3 3" marker-end="url(#arr-01)" />
+    </svg>
+    <figcaption class="diagram-caption">
+      Figure 1.1 — AegisCore zero-trust MCP interception boundary. Untrusted model intents never hold raw database credentials and never transmit unredacted PII outside the VPC.
+    </figcaption>
+  </figure>
+
+  <h2 id="failure-modes">3. Production Failure Modes &amp; Engineering Trade-offs</h2>
+  <p>
+    Deploying policy enclaves into live customer VPCs exposes subtle failure modes that naive middleware overlooks:
+  </p>
+  <ul>
+    <li>
+      <strong>Failure Mode: Cross-Turn PII Leakage via Tool Outputs.</strong> Even if user prompts are scrubbed, a SQL <code>SELECT</code> or CRM webhook often returns raw PII in its tool result, which immediately flows back into the LLM context window on the next turn. AegisCore applies symmetric bidirectional tokenization: outbound prompts are tokenized before model egress, and inbound MCP tool responses pass through the same PII scanner before re-entering model context.
+    </li>
+    <li>
+      <strong>Failure Mode: Regex-Only PII Scanners &amp; False Negatives.</strong> Pure regex handles structured identifiers (Aadhaar 12-digit patterns, PAN <code>[A-Z]&#123;5&#125;[0-9]&#123;4&#125;[A-Z]</code>, SSNs, credit cards with Luhn verification) in sub-millisecond latency, but misses free-text patient names or street addresses. Conversely, running a heavy transformer NER model on every 4KB payload adds 80–150ms per hop. Our trade-off combines deterministic Luhn/checksum-verified regex patterns in the synchronous critical path (&lt;0.4ms) with an optional local lightweight NER classifier when <code>riskTier</code> is <code>HIGH</code> or <code>CRITICAL</code>.
+    </li>
+    <li>
+      <strong>Failure Mode: Fail-Open Middleware Under Timeout.</strong> Many enterprise API gateways default to "fail-open" when a policy sidecar times out so customer traffic isn't interrupted. For autonomous agents, fail-open is catastrophic: an attacker can intentionally trigger a ReDoS regex timeout in a policy engine to bypass authorization. AegisCore enforces strict bounded regex execution and defaults to <strong>fail-closed</strong> (<code>BLOCKED</code>) on any timeout, malformed payload, or missing policy contract.
+    </li>
+    <li>
+      <strong>Failure Mode: Audit Log Truncation / Post-Hoc Tampering.</strong> Flat JSON logs can be silently edited after an incident. By linking every entry via <code>entryHash = SHA256(prevHash || canonicalJson(payload))</code> inside <code>WormAuditLedger</code> (and Merkle-chaining in <code>sentinel-mcp</code>), deleting or altering even a single line breaks chain verification deterministically.
+    </li>
+  </ul>
+
+  <div class="callout">
+    <div class="callout-title">Key Architectural Trade-off</div>
+    We intentionally prohibit arbitrary LLM calls inside <code>PolicyEngine</code>. Using an "LLM-as-a-Judge" to authorize tool calls adds 300–900ms tail latency and re-introduces prompt injection into the security boundary itself. Every policy decision in AegisCore executes in deterministic TypeScript/Python in &lt;1ms.
+  </div>
+
+  <h2 id="implementation">4. SDK &amp; Policy Artifacts</h2>
+  <p>
+    Below is the canonical <code>@aegiscore-ai/core</code> TypeScript pipeline wrapping an enterprise PostgreSQL mutation tool, enforcing capability scoping, DPDP/HIPAA PII tokenization, and HITL escalation on high-value ledger adjustments:
+  </p>
+
+  <Code code={tsSdkCode} lang="ts" />
+
+  <p>
+    Every verdict—including escalations and rejections—produces an immutable record in the hash-chained WORM ledger:
+  </p>
+
+  <Code code={wormEntryJson} lang="json" />
+
+  <h2 id="verification">5. Adversarial Verification</h2>
+  <p>
+    Security claims without adversarial testing are marketing copy. The <code>aegis-core</code> repository enforces CI gates across <strong>73 TypeScript tests</strong>, <strong>15 Python SDK tests</strong>, and a dedicated <strong>SEC-01…09 adversarial test suite</strong> covering indirect tool-hijack injections, SQL verb escalation, path-traversal attempts, prototype pollution, PII vault leakage, and WORM ledger tamper detection. Its companion registry-ready server <code>sentinel-mcp</code> extends these invariants with Merkle-chained audit logs achieving <strong>100% tamper detection</strong>, <strong>12/12 MCP conformance</strong>, and <strong>0.014 ms p95</strong> local verification overhead across 76 tests.
+  </p>
+</MonographLayout>

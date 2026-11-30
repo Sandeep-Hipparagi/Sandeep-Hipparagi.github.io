@@ -1,0 +1,23 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="404 — Monograph Not Found | Sandeep Hipparagi"
+  description="Requested route not found. Return to the Technical Monographs index."
+  canonicalPath="/404/"
+>
+  <div class="container-narrow" style="padding: 5rem 1.5rem;">
+    <div class="eyebrow">
+      <span class="eyebrow-dot" aria-hidden="true"></span>
+      <span>HTTP 404 · Route Not Found</span>
+    </div>
+    <h1 style="font-family:var(--font-serif); font-size:2.2rem; margin:0 0 1rem;">
+      Monograph Route Not Found
+    </h1>
+    <p style="color:var(--ink-secondary); margin-bottom:2rem;">
+      The requested path does not map to a published monograph or architecture artifact.
+    </p>
+    <a href="/" class="source-pill">← Return to Monograph Index</a>
+  </div>
+</BaseLayout>
